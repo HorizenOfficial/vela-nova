@@ -37,7 +37,6 @@ func Execute() {
 	rootCmd.AddCommand(NewGetPendingPaymentsCommand(config, nil).Command())
 	rootCmd.AddCommand(NewClaimPendingPaymentsCommand(config, nil).Command())
 	if err := rootCmd.Execute(); err != nil {
-		fmt.Println(err)
 		os.Exit(1)
 	}
 }
