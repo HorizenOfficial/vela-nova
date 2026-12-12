@@ -27,6 +27,14 @@ func resolveContext(cmd *cobra.Command) context.Context {
 	return context.Background()
 }
 
+func runWalletCommand(exec func(context.Context) error) func(*cobra.Command, []string) error {
+	return func(cmd *cobra.Command, _ []string) error {
+		// Flag validation has passed. Runtime errors don't need the usage text.
+		cmd.SilenceUsage = true
+		return exec(resolveContext(cmd))
+	}
+}
+
 // parseAssetAmount parses a user-supplied amount into a *big.Int, routing to
 // the ETH parser for native ETH and to the token registry's ERC-20 parser
 // otherwise. Keeps the ETH/ERC-20 branching in one place for commands that

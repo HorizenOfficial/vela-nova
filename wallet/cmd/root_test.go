@@ -1,0 +1,49 @@
+package cmd
+
+import (
+	"bytes"
+	"flag"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/HorizenOfficial/vela-nova/wallet/app"
+	"github.com/HorizenOfficial/vela-nova/wallet/cmd/testutil"
+	"github.com/stretchr/testify/require"
+)
+
+func TestWalletCommandExitStatus(t *testing.T) {
+	// Execute calls os.Exit on failure, so run it in a child process.
+	if os.Getenv("NOVAW_TEST_CLI") == "1" {
+		os.Args = append([]string{"novaw"}, flag.Args()...)
+		Execute()
+		return
+	}
+
+	dir := filepath.Dir(testutil.WriteTempConf(t, &app.Config{}))
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"deployapp", "--wasm", "dummy.wasm", "--max-value-fee", "invalid"}, "invalid max fee amount"},
+		{[]string{"deposit", "--amount", "1 ETH"}, "ApplicationID is not configured"},
+		{[]string{"registeruser"}, "ApplicationID is not configured"},
+	} {
+		t.Run(tt.args[0], func(t *testing.T) {
+			args := append([]string{"-test.run=^TestWalletCommandExitStatus$", "--"}, tt.args...)
+			cmd := exec.CommandContext(t.Context(), os.Args[0], args...)
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "NOVAW_TEST_CLI=1")
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			stdout, err := cmd.Output()
+			var exitErr *exec.ExitError
+			require.ErrorAs(t, err, &exitErr)
+			require.Equal(t, 1, exitErr.ExitCode())
+			require.Empty(t, stdout)
+			require.Contains(t, stderr.String(), "Error: "+tt.want)
+			require.Equal(t, 1, bytes.Count(stderr.Bytes(), []byte("\n")))
+		})
+	}
+}

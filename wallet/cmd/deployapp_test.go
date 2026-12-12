@@ -313,9 +313,8 @@ func TestDeployThenRestart_LoadedConfigUsesAssignedApplicationID(t *testing.T) {
 	depositCmd := NewDepositCommand(reloadedCfg, mockBC)
 	depositCmd.SubgraphClient = cmdtestutil.SubgraphClientOK()
 	cmd := depositCmd.Command()
-	cmd.Flags().Set("amount", "1 wei")
-	cmd.Flags().Set("max-value-fee", "1 wei")
-	cmd.Run(cmd, nil)
+	cmd.SetArgs([]string{"--amount", "1 wei", "--max-value-fee", "1 wei"})
+	require.NoError(t, cmd.Execute())
 
 	// The mock captured the SubmitRequest call — verify it used ApplicationID 42
 	require.Len(t, mockBC.pending, 1, "deposit should have submitted one request")

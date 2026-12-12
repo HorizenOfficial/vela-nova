@@ -44,15 +44,16 @@ func TestRegisterUserCmd(t *testing.T) {
 	regCmd := NewRegisterUserCommand(cfg, blockchainClient)
 	regCmd.SubgraphClient = testutil.SubgraphClientOK()
 	cmd := regCmd.Command()
-	cmd.Flags().Set("max-value-fee", "100 wei")
+	cmd.SetArgs([]string{"--max-value-fee", "100 wei"})
 
 	go testutil.CompleteNextRequest(t, testHelper, big.NewInt(50), big.NewInt(50))
 
-	cmd.Run(cmd, nil)
+	runErr := cmd.Execute()
 
 	// Restore stdout
 	w.Close()
 	os.Stdout = old
+	require.NoError(t, runErr)
 
 	var buf bytes.Buffer
 	io.Copy(&buf, r)
@@ -64,12 +65,6 @@ func TestRegisterUserCmd(t *testing.T) {
 }
 
 func TestRegisterUserCmdFailure(t *testing.T) {
-	// Redirect stdout
-	old := os.Stdout
-	r, w, err := os.Pipe()
-	require.NoError(t, err)
-	os.Stdout = w
-
 	key1, err := crypto.GeneratePrivateKeySecp256k1()
 	require.NoError(t, err)
 	key2, err := crypto.GeneratePrivateKeyP521()
@@ -95,23 +90,11 @@ func TestRegisterUserCmdFailure(t *testing.T) {
 	regCmd := NewRegisterUserCommand(cfg, blockchainClient)
 	regCmd.SubgraphClient = testutil.SubgraphClientFailure()
 	cmd := regCmd.Command()
-	cmd.Flags().Set("max-value-fee", "100 wei")
+	cmd.SetArgs([]string{"--max-value-fee", "100 wei"})
 
 	go testutil.FailNextRequest(t, testHelper)
 
-	cmd.Run(cmd, nil)
-
-	// Restore stdout
-	w.Close()
-	os.Stdout = old
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
-
-	fmt.Println(output)
-	assert.Contains(t, output, "Register user failed: internal error (code 2)")
-
+	require.ErrorContains(t, cmd.Execute(), "Register user failed: internal error (code 2)")
 }
 
 func TestRegisterUserCmdTimeout(t *testing.T) {
@@ -146,13 +129,14 @@ func TestRegisterUserCmdTimeout(t *testing.T) {
 	regCmd := NewRegisterUserCommand(cfg, blockchainClient)
 	regCmd.SubgraphClient = testutil.SubgraphClientEmpty()
 	cmd := regCmd.Command()
-	cmd.Flags().Set("max-value-fee", "100 wei")
+	cmd.SetArgs([]string{"--max-value-fee", "100 wei"})
 
-	cmd.Run(cmd, nil)
+	runErr := cmd.Execute()
 
 	// Restore stdout
 	w.Close()
 	os.Stdout = old
+	require.ErrorIs(t, runErr, app.ErrPollingTimeout)
 
 	var buf bytes.Buffer
 	io.Copy(&buf, r)

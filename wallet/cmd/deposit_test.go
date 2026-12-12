@@ -18,12 +18,6 @@ import (
 )
 
 func TestDepositCmdInvalidDepositAmount(t *testing.T) {
-	// Redirect stdout
-	old := os.Stdout
-	r, w, err := os.Pipe()
-	require.NoError(t, err)
-	os.Stdout = w
-
 	key1, err := crypto.GeneratePrivateKeySecp256k1()
 	require.NoError(t, err)
 	key2, err := crypto.GeneratePrivateKeyP521()
@@ -46,31 +40,12 @@ func TestDepositCmdInvalidDepositAmount(t *testing.T) {
 	depositCmd.SubgraphClient = testutil.SubgraphClientOK()
 	cmd := depositCmd.Command()
 
-	cmd.Flags().Set("amount", "pippo")
-	cmd.Flags().Set("max-value-fee", "100 wei")
+	cmd.SetArgs([]string{"--amount", "pippo", "--max-value-fee", "100 wei"})
 
-	cmd.Run(cmd, nil)
-
-	// Restore stdout
-	w.Close()
-	os.Stdout = old
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
-
-	fmt.Println(output)
-	assert.Contains(t, output, "invalid amount")
-
+	require.ErrorContains(t, cmd.Execute(), "invalid amount")
 }
 
 func TestDepositCmdInvalidMaxValueFee(t *testing.T) {
-	// Redirect stdout
-	old := os.Stdout
-	r, w, err := os.Pipe()
-	require.NoError(t, err)
-	os.Stdout = w
-
 	key1, err := crypto.GeneratePrivateKeySecp256k1()
 	require.NoError(t, err)
 	key2, err := crypto.GeneratePrivateKeyP521()
@@ -93,22 +68,9 @@ func TestDepositCmdInvalidMaxValueFee(t *testing.T) {
 	depositCmd.SubgraphClient = testutil.SubgraphClientOK()
 	cmd := depositCmd.Command()
 
-	cmd.Flags().Set("amount", "333 wei")
-	cmd.Flags().Set("max-value-fee", "pippo")
+	cmd.SetArgs([]string{"--amount", "333 wei", "--max-value-fee", "pippo"})
 
-	cmd.Run(cmd, nil)
-
-	// Restore stdout
-	w.Close()
-	os.Stdout = old
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
-
-	fmt.Println(output)
-	assert.Contains(t, output, "invalid max fee amount")
-
+	require.ErrorContains(t, cmd.Execute(), "invalid max fee amount")
 }
 
 func TestDepositCmd(t *testing.T) {
@@ -142,17 +104,17 @@ func TestDepositCmd(t *testing.T) {
 	depositCmd.SubgraphClient = testutil.SubgraphClientOK()
 	cmd := depositCmd.Command()
 
-	cmd.Flags().Set("amount", "333 wei")
-	cmd.Flags().Set("max-value-fee", "100 wei")
+	cmd.SetArgs([]string{"--amount", "333 wei", "--max-value-fee", "100 wei"})
 
 	// To be honest, it should be a StateUpdate but for the test it is enough, for now
 	go testutil.CompleteNextRequest(t, testHelper, big.NewInt(65), big.NewInt(35))
 
-	cmd.Run(cmd, nil)
+	runErr := cmd.Execute()
 
 	// Restore stdout
 	w.Close()
 	os.Stdout = old
+	require.NoError(t, runErr)
 
 	var buf bytes.Buffer
 	io.Copy(&buf, r)
@@ -164,12 +126,6 @@ func TestDepositCmd(t *testing.T) {
 }
 
 func TestDepositCmdFailure(t *testing.T) {
-	// Redirect stdout
-	old := os.Stdout
-	r, w, err := os.Pipe()
-	require.NoError(t, err)
-	os.Stdout = w
-
 	key1, err := crypto.GeneratePrivateKeySecp256k1()
 	require.NoError(t, err)
 	key2, err := crypto.GeneratePrivateKeyP521()
@@ -194,24 +150,11 @@ func TestDepositCmdFailure(t *testing.T) {
 	depositCmd.SubgraphClient = testutil.SubgraphClientFailure()
 	cmd := depositCmd.Command()
 
-	cmd.Flags().Set("amount", "333 wei")
-	cmd.Flags().Set("max-value-fee", "100 wei")
+	cmd.SetArgs([]string{"--amount", "333 wei", "--max-value-fee", "100 wei"})
 
 	go testutil.FailNextRequest(t, testHelper)
 
-	cmd.Run(cmd, nil)
-
-	// Restore stdout
-	w.Close()
-	os.Stdout = old
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
-
-	fmt.Println(output)
-	assert.Contains(t, output, "Deposit failed: internal error (code 2)")
-
+	require.ErrorContains(t, cmd.Execute(), "Deposit failed: internal error (code 2)")
 }
 
 func TestDepositCmdUsesDefaultMaxValueFee(t *testing.T) {
@@ -246,15 +189,16 @@ func TestDepositCmdUsesDefaultMaxValueFee(t *testing.T) {
 	cmd := depositCmd.Command()
 
 	// Only set amount; max-value-fee should use default value (100 wei)
-	cmd.Flags().Set("amount", "333 wei")
+	cmd.SetArgs([]string{"--amount", "333 wei"})
 
 	go testutil.CompleteNextRequest(t, testHelper, big.NewInt(65), big.NewInt(35))
 
-	cmd.Run(cmd, nil)
+	runErr := cmd.Execute()
 
 	// Restore stdout
 	w.Close()
 	os.Stdout = old
+	require.NoError(t, runErr)
 
 	var buf bytes.Buffer
 	io.Copy(&buf, r)
