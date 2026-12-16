@@ -18,6 +18,8 @@ import (
 	runtimeapp "github.com/HorizenOfficial/vela-nova/payment-app/app"
 	"github.com/HorizenOfficial/vela-nova/wallet/app"
 	"github.com/HorizenOfficial/vela/pkg/blockchain"
+	"github.com/HorizenOfficial/vela/pkg/common"
+	ethCommon "github.com/ethereum/go-ethereum/common"
 	"github.com/spf13/cobra"
 )
 
@@ -28,6 +30,11 @@ type DeployAppCommand struct {
 	confFile      string // path to wallet.conf for persisting ApplicationID
 	allowedTokens []string
 	deployPayload string // raw JSON constructor params; mutually exclusive with allowedTokens
+	trigger       string // optional trigger contract address registered with the deploy
+
+	// TriggerBackend is an optional injected chain backend for the --trigger
+	// path. When nil, Exec dials Config.RpcUrl.
+	TriggerBackend TriggerBackend
 }
 
 func NewDeployAppCommand(config *app.Config, blockchainClient blockchain.Client, confFile string) *DeployAppCommand {
@@ -56,6 +63,9 @@ func (c *DeployAppCommand) Command() *cobra.Command {
 	cmd.Flags().StringVar(&c.deployPayload, "deploy-payload", "",
 		"Arbitrary JSON string sent as the deploy payload (constructor params) to the app. "+
 			"Only checked to be valid JSON. Cannot be combined with --allowed-tokens.")
+	cmd.Flags().StringVar(&c.trigger, "trigger", "",
+		"Address of a trigger contract to register for the deployed app. "+
+			"Must be an existing contract on the chain.")
 	cmd.MarkFlagsMutuallyExclusive("allowed-tokens", "deploy-payload")
 	_ = cmd.MarkFlagRequired("wasm")
 	return cmd
@@ -83,6 +93,13 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 		}
 	}
 
+	var triggerAddr ethCommon.Address
+	if c.trigger != "" {
+		if triggerAddr, err = parseTriggerAddress(c.trigger); err != nil {
+			return err
+		}
+	}
+
 	serviceURL, err := c.resolveArtifactServiceURL()
 	if err != nil {
 		return err
@@ -94,6 +111,26 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 	}
 	if len(wasmBytes) == 0 {
 		return fmt.Errorf("wasm file %q is empty", c.wasmPath)
+	}
+
+	// Check the trigger before uploading anything.
+	var triggerBackend TriggerBackend
+	if c.trigger != "" {
+		if c.Config.KeySecp == nil || c.Config.ProcessorEndpointAddress == nil ||
+			(c.TriggerBackend == nil && strings.TrimSpace(c.Config.RpcUrl) == "") {
+			return fmt.Errorf("missing required configuration fields (secp256k1 key, ProcessorAddress, rpcUrl) to deploy with a trigger")
+		}
+		backend, cleanup, err := c.resolveTriggerBackend(ctx)
+		if err != nil {
+			return fmt.Errorf("error connecting to rpc node: %w", err)
+		}
+		if cleanup != nil {
+			defer cleanup()
+		}
+		if err := requireContract(ctx, backend, triggerAddr); err != nil {
+			return err
+		}
+		triggerBackend = backend
 	}
 
 	localSHABytes := sha256.Sum256(wasmBytes)
@@ -156,12 +193,22 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 		return fmt.Errorf("failed to encode deploy descriptor payload: %w", err)
 	}
 
-	if err := c.InitChainClient(ctx); err != nil {
-		return fmt.Errorf("error connecting to rpc node: %w", err)
+	var (
+		appID     common.ApplicationIdType
+		requestID common.RequestIdType
+	)
+	if triggerBackend != nil {
+		appID, requestID, err = c.submitDeployRequestWithTrigger(ctx, triggerBackend, deployPayload, triggerAddr, maxFeeValue)
+		if err == nil {
+			fmt.Printf("Trigger contract %s registered for the deploy request\n", triggerAddr.Hex())
+		}
+	} else {
+		if err := c.InitChainClient(ctx); err != nil {
+			return fmt.Errorf("error connecting to rpc node: %w", err)
+		}
+		defer c.BlockchainClient.Close()
+		appID, requestID, _, err = c.BlockchainClient.SubmitDeployRequest(ctx, PROTOCOL_VERSION, deployPayload, maxFeeValue)
 	}
-	defer c.BlockchainClient.Close()
-
-	appID, requestID, _, err := c.BlockchainClient.SubmitDeployRequest(ctx, PROTOCOL_VERSION, deployPayload, maxFeeValue)
 	if err != nil {
 		return fmt.Errorf("error sending request to deploy app: %w", err)
 	}

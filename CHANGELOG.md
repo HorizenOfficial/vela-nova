@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Features
+* **Deploy with trigger** — `novaw deployapp --trigger <address>` registers a trigger contract for the new app via `ProcessorEndpoint.submitDeployRequestWithTrigger`. The wallet fails before uploading the WASM if the address has no contract code.
+
 ## 0.3.0
 
 ### Features

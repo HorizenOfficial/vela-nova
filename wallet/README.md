@@ -56,4 +56,12 @@ Optional deploy parameters (mutually exclusive):
 - `--allowed-tokens MOCK,0x...` — ERC-20 symbols/addresses to allowlist; translated into the deploy payload `{"allowedTokens":[...]}`.
 - `--deploy-payload '<json>'` — arbitrary JSON sent verbatim as the deploy payload (constructor params). The only client-side check is that it is valid JSON.
 
+To register a trigger contract for the new app, add `--trigger <address>` (combinable with either option above):
+
+```
+novaw deployapp --wasm /path/to/app.wasm --trigger 0x...
+```
+
+The deploy is then submitted with `submitDeployRequestWithTrigger`. Before uploading the WASM, the wallet checks that the address holds contract code and fails if it is an EOA, an empty account, or the zero address. The contract also rejects a trigger that is already registered to another app (`TriggerAlreadyRegistered`). Requires `rpcUrl` and `ProcessorAddress` in `wallet.conf`.
+
 Operational requirement: the wallet deploy sender must be allowed on-chain by `ProcessorEndpoint` (`DEPLOYER_ROLE`).
