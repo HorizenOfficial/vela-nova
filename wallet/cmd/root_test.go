@@ -22,6 +22,8 @@ func TestWalletCommandExitStatus(t *testing.T) {
 	}
 
 	dir := filepath.Dir(testutil.WriteTempConf(t, &app.Config{}))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "report.json"), []byte("{}"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "invalid.json"), []byte("{"), 0600))
 	for _, tt := range []struct {
 		args []string
 		want string
@@ -33,6 +35,9 @@ func TestWalletCommandExitStatus(t *testing.T) {
 		{[]string{"withdraw", "--amount", "1 ETH"}, "ApplicationID is not configured"},
 		{[]string{"requestreport"}, "ApplicationID is not configured"},
 		{[]string{"downloadreport"}, "ApplicationID is not configured"},
+		{[]string{"decryptreport", "--path", "report.json"}, "error connecting to rpc node: missing required configuration"},
+		{[]string{"decryptreport", "--path", "missing.json"}, "error reading file missing.json"},
+		{[]string{"decryptreport", "--path", "invalid.json"}, "error parsing report from file invalid.json"},
 		{[]string{"getaddress"}, "Secp256k1 key not found"},
 		{[]string{"getpublicbalance"}, "Secp256k1 key not found"},
 		{[]string{"getpendingpayments"}, "Secp256k1 key not found"},
