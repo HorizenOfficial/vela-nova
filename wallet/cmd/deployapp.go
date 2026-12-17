@@ -21,6 +21,7 @@ import (
 	"github.com/HorizenOfficial/vela/pkg/common"
 	ethCommon "github.com/ethereum/go-ethereum/common"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 type DeployAppCommand struct {
@@ -29,8 +30,8 @@ type DeployAppCommand struct {
 	wasmPath      string
 	confFile      string // path to wallet.conf for persisting ApplicationID
 	allowedTokens []string
-	deployPayload string // raw JSON constructor params; mutually exclusive with allowedTokens
-	trigger       string // optional trigger contract address registered with the deploy
+	deployPayload string      // raw JSON constructor params; mutually exclusive with allowedTokens
+	triggerFlag   *pflag.Flag // distinguish an omitted --trigger from an explicitly empty address
 
 	// TriggerBackend is an optional injected chain backend for the --trigger
 	// path. When nil, Exec dials Config.RpcUrl.
@@ -63,9 +64,10 @@ func (c *DeployAppCommand) Command() *cobra.Command {
 	cmd.Flags().StringVar(&c.deployPayload, "deploy-payload", "",
 		"Arbitrary JSON string sent as the deploy payload (constructor params) to the app. "+
 			"Only checked to be valid JSON. Cannot be combined with --allowed-tokens.")
-	cmd.Flags().StringVar(&c.trigger, "trigger", "",
+	cmd.Flags().String("trigger", "",
 		"Address of a trigger contract to register for the deployed app. "+
 			"Must be an existing contract on the chain.")
+	c.triggerFlag = cmd.Flags().Lookup("trigger")
 	cmd.MarkFlagsMutuallyExclusive("allowed-tokens", "deploy-payload")
 	_ = cmd.MarkFlagRequired("wasm")
 	return cmd
@@ -93,9 +95,10 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 		}
 	}
 
+	withTrigger := c.triggerFlag != nil && c.triggerFlag.Changed
 	var triggerAddr ethCommon.Address
-	if c.trigger != "" {
-		if triggerAddr, err = parseTriggerAddress(c.trigger); err != nil {
+	if withTrigger {
+		if triggerAddr, err = parseTriggerAddress(c.triggerFlag.Value.String()); err != nil {
 			return err
 		}
 	}
@@ -115,10 +118,13 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 
 	// Check the trigger before uploading anything.
 	var triggerBackend TriggerBackend
-	if c.trigger != "" {
-		if c.Config.KeySecp == nil || c.Config.ProcessorEndpointAddress == nil ||
+	if withTrigger {
+		if c.Config.ProcessorEndpointAddress == nil || *c.Config.ProcessorEndpointAddress == (ethCommon.Address{}) {
+			return fmt.Errorf("missing required configuration: ProcessorAddress must be a non-zero address to deploy with a trigger")
+		}
+		if c.Config.KeySecp == nil ||
 			(c.TriggerBackend == nil && strings.TrimSpace(c.Config.RpcUrl) == "") {
-			return fmt.Errorf("missing required configuration fields (secp256k1 key, ProcessorAddress, rpcUrl) to deploy with a trigger")
+			return fmt.Errorf("missing required configuration fields (secp256k1 key, rpcUrl) to deploy with a trigger")
 		}
 		backend, cleanup, err := c.resolveTriggerBackend(ctx)
 		if err != nil {
