@@ -79,6 +79,48 @@ func TestSaveApplicationID_SpacesAroundEquals(t *testing.T) {
 	}
 }
 
+func TestSaveApplicationID_DuplicateEntries(t *testing.T) {
+	const settings = "keySecp256k1=\nkeyP521=\nrpcUrl=\nProcessorAddress=\nTeeAuthenticatorAddress=\n"
+	const other = "# ApplicationID=5\nApplicationIDBackup=8\n"
+	for _, tc := range []struct {
+		name, entries, history string
+	}{
+		{"stale", "ApplicationID=7\nApplicationID = 9\n", "# ApplicationID = 9"},
+		{"empty", "ApplicationID=42\nApplicationID=\n", ""},
+		{"identical", "ApplicationID=42\nApplicationID=42\n", ""},
+		{"other separators", "ApplicationID:7\nApplicationID 9\n", "# ApplicationID 9"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conf := filepath.Join(t.TempDir(), "wallet.conf")
+			require.NoError(t, os.WriteFile(conf, []byte(settings+other+tc.entries), 0o600))
+			id := common.NewApplicationId(42)
+			require.NoError(t, SaveApplicationID(conf, id))
+			cfg, err := LoadConfigFromFile(conf)
+			require.NoError(t, err)
+			assert.Equal(t, id, cfg.ApplicationID)
+
+			data, err := os.ReadFile(conf)
+			require.NoError(t, err)
+			assert.Contains(t, string(data), settings+other)
+			if tc.history != "" {
+				assert.Contains(t, string(data), tc.history)
+			}
+			var active []string
+			for _, line := range strings.Split(string(data), "\n") {
+				if strings.HasPrefix(line, "ApplicationID") && !strings.HasPrefix(line, "ApplicationIDBackup") {
+					active = append(active, line)
+				}
+			}
+			assert.Equal(t, []string{"ApplicationID=42"}, active)
+
+			require.NoError(t, SaveApplicationID(conf, id))
+			again, err := os.ReadFile(conf)
+			require.NoError(t, err)
+			assert.Equal(t, data, again)
+		})
+	}
+}
+
 func TestSaveApplicationID_EmptyValue(t *testing.T) {
 	conf := filepath.Join(t.TempDir(), "wallet.conf")
 	require.NoError(t, os.WriteFile(conf, []byte("ApplicationID=\n"), 0o644))
