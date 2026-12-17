@@ -52,6 +52,11 @@ type AppCommand struct {
 	Config *Config
 }
 
+// SetConfig supplies the wallet settings after command selection.
+func (c *AppCommand) SetConfig(config *Config) {
+	c.Config = config
+}
+
 /*
 Constructor function for commands that do not require configuration
 */
@@ -304,14 +309,20 @@ type ChainCommand struct {
 
 func NewChainCommand(config *Config, blockchainClient blockchain.Client) *ChainCommand {
 	appCmd := NewAppCommand(config)
-	var sgClient subgraph.Client
-	if appCmd.Config != nil && appCmd.Config.SubgraphURL != "" {
-		sgClient = subgraph.NewClient(appCmd.Config.SubgraphURL)
-	}
-	return &ChainCommand{
+	c := &ChainCommand{
 		AppCommand:       appCmd,
 		BlockchainClient: blockchainClient,
-		SubgraphClient:   sgClient,
+	}
+	c.SetConfig(appCmd.Config)
+	return c
+}
+
+// SetConfig also binds the subgraph client to the selected wallet.
+func (c *ChainCommand) SetConfig(config *Config) {
+	c.AppCommand.SetConfig(config)
+	c.SubgraphClient = nil
+	if config.SubgraphURL != "" {
+		c.SubgraphClient = subgraph.NewClient(config.SubgraphURL)
 	}
 }
 

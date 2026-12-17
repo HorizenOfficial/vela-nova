@@ -3,9 +3,9 @@ package cmd
 import (
 	"fmt"
 	"os"
-	
-	"github.com/spf13/cobra"
+
 	"github.com/HorizenOfficial/vela-nova/wallet/app"
+	"github.com/spf13/cobra"
 )
 
 var rootCmd = &cobra.Command{
@@ -15,29 +15,46 @@ var rootCmd = &cobra.Command{
 	},
 }
 
-func Execute() {	
-	config, err := app.LoadConfigFromFile(app.ConfFileName)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error while loading configuration from file: %v\n", err)
-        os.Exit(1)
+type walletCommand interface {
+	Command() *cobra.Command
+	SetConfig(*app.Config)
+}
+
+func addWalletCommand(c walletCommand) {
+	cmd := c.Command()
+	// Cobra handles help before running this hook.
+	cmd.PreRunE = func(cmd *cobra.Command, args []string) error {
+		config, err := app.LoadConfigFromFile(app.ConfFileName)
+		if err != nil {
+			cmd.SilenceUsage = true
+			return fmt.Errorf("loading configuration from file: %w", err)
+		}
+		c.SetConfig(config)
+		return nil
 	}
+	rootCmd.AddCommand(cmd)
+}
+
+func Execute() {
 	rootCmd.AddCommand(NewGenerateKeysCommand().Command())
-	rootCmd.AddCommand(NewGetAddressCommand(config).Command())
-	rootCmd.AddCommand(NewListPubKeysCommand(config).Command())
-	rootCmd.AddCommand(NewGetPublicBalanceCommand(config).Command())
-	rootCmd.AddCommand(NewRegisterUserCommand(config, nil).Command())
-	rootCmd.AddCommand(NewDepositCommand(config, nil).Command())
-	rootCmd.AddCommand(NewPrivateTransferCommand(config, nil).Command())
-	rootCmd.AddCommand(NewGetPrivateBalanceCommand(config, nil).Command())
-	rootCmd.AddCommand(NewDecryptReportCommand(config, nil).Command())
-	rootCmd.AddCommand(NewWithdrawCommand(config, nil).Command())
-	rootCmd.AddCommand(NewRequestReportCommand(config, nil).Command())
-	rootCmd.AddCommand(NewDownloadReportCommand(config, nil).Command())
-	rootCmd.AddCommand(NewDeployAppCommand(config, nil, app.ConfFileName).Command())
-	rootCmd.AddCommand(NewGetPendingPaymentsCommand(config, nil).Command())
-	rootCmd.AddCommand(NewClaimPendingPaymentsCommand(config, nil).Command())
+
+	// Register flags without triggering the constructors' nil-config fallback.
+	config := &app.Config{}
+	addWalletCommand(NewGetAddressCommand(config))
+	addWalletCommand(NewListPubKeysCommand(config))
+	addWalletCommand(NewGetPublicBalanceCommand(config))
+	addWalletCommand(NewRegisterUserCommand(config, nil))
+	addWalletCommand(NewDepositCommand(config, nil))
+	addWalletCommand(NewPrivateTransferCommand(config, nil))
+	addWalletCommand(NewGetPrivateBalanceCommand(config, nil))
+	addWalletCommand(NewDecryptReportCommand(config, nil))
+	addWalletCommand(NewWithdrawCommand(config, nil))
+	addWalletCommand(NewRequestReportCommand(config, nil))
+	addWalletCommand(NewDownloadReportCommand(config, nil))
+	addWalletCommand(NewDeployAppCommand(config, nil, app.ConfFileName))
+	addWalletCommand(NewGetPendingPaymentsCommand(config, nil))
+	addWalletCommand(NewClaimPendingPaymentsCommand(config, nil))
 	if err := rootCmd.Execute(); err != nil {
-		fmt.Println(err)
 		os.Exit(1)
 	}
 }
