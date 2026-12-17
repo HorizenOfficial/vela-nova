@@ -16,6 +16,14 @@ import (
 // ethTokenHex is the hex representation of the ETH token address (zero address).
 var ethTokenHex = (types.Address{}).Hex()
 
+// ValidateInvoiceID applies the same byte limit in the wallet and the payment app.
+func ValidateInvoiceID(id string) error {
+	if len(id) > MaxInvoiceIDLength {
+		return fmt.Errorf("invoice_id exceeds maximum length of %d UTF-8 bytes", MaxInvoiceIDLength)
+	}
+	return nil
+}
+
 // recordTransaction appends a transaction record to the state's transaction log.
 // Must be called after state.Nonce++ so the nonce matches the corresponding event.
 func recordTransaction(state *ApplicationInternalState, txType string, from, to, tokenAddress types.Address, amount *types.Uint256, invoiceID string) {
@@ -249,9 +257,9 @@ func ProcessRequest(senderPtr *types.Address, requestType int32, payloadJSON, st
 				utils.LogError("ProcessRequest: transfer amount is nil")
 				return types.ProcessResult{Error: "Transfer amount is nil"}
 			}
-			if len(instructions.Transfer.InvoiceID) > MaxInvoiceIDLength {
-				utils.LogError("ProcessRequest: invoice_id exceeds maximum length of %d characters", MaxInvoiceIDLength)
-				return types.ProcessResult{Error: fmt.Sprintf("invoice_id exceeds maximum length of %d characters", MaxInvoiceIDLength)}
+			if err := ValidateInvoiceID(instructions.Transfer.InvoiceID); err != nil {
+				utils.LogError("ProcessRequest: %s", err.Error())
+				return types.ProcessResult{Error: err.Error()}
 			}
 
 			// Resolve token (defaults to ETH if omitted)

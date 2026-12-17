@@ -259,6 +259,21 @@ func TestIntegration_ProcessRequest_Transfer(t *testing.T) {
 		return transferResult{events: events, appEvents: appEvents}
 	}
 
+	t.Run("InvoiceIDByteLimit", func(t *testing.T) {
+		id := strings.Repeat("Я", 50) // 100 UTF-8 bytes
+		doTransfer(t, id)
+
+		payload, err := json.Marshal(app.PayloadInstructions{
+			Type:     "transfer",
+			Transfer: &app.TransferInstruction{To: recAddress, Amount: transferValue, InvoiceID: id + "a"},
+		})
+		require.NoError(t, err)
+		_, _, _, _, _, _, failure := runtime.ProcessRequest(
+			ctx, appId, ethSender, common.Process, payload, state, wasmBytes)
+		require.NotNil(t, failure)
+		assert.Contains(t, failure.Error(), "invoice_id exceeds maximum length of 100 UTF-8 bytes")
+	})
+
 	t.Run("WithoutInvoiceID", func(t *testing.T) {
 		result := doTransfer(t, "")
 
