@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math/big"
 
@@ -35,17 +34,37 @@ func FetchAndDecryptUserEvents(
 	limit int,
 	filter func([]byte) bool,
 ) ([][]byte, error) {
+	var decryptedEvents [][]byte
+	err := walkUserEvents(ctx, sg, teePubKey, privKey, applicationID, eventSubTypes, func(plain []byte) bool {
+		if filter == nil || filter(plain) {
+			decryptedEvents = append(decryptedEvents, plain)
+		}
+		return limit <= 0 || len(decryptedEvents) < limit
+	})
+	if err != nil {
+		return nil, err
+	}
+	return decryptedEvents, nil
+}
+
+// walkUserEvents visits decrypted events newest first, keeping one cursor
+// across pages. Returning false from visit stops the scan immediately.
+func walkUserEvents(
+	ctx context.Context,
+	sg subgraph.Client,
+	teePubKey *cryptotypes.PublicKeyP521,
+	privKey cryptotypes.PrivateKeyP521,
+	applicationID common.ApplicationIdType,
+	eventSubTypes [][32]byte,
+	visit func([]byte) bool,
+) error {
 	if sg == nil {
-		return nil, fmt.Errorf("subgraph client is required")
+		return fmt.Errorf("subgraph client is required")
 	}
 	if teePubKey == nil {
-		return nil, fmt.Errorf("tee public key is required")
+		return fmt.Errorf("tee public key is required")
 	}
 
-	maxResults := limit
-	if maxResults < 0 {
-		maxResults = 0
-	}
 	pageSize := userEventsPageSize
 	if pageSize <= 0 {
 		pageSize = 1000
@@ -54,12 +73,11 @@ func FetchAndDecryptUserEvents(
 		pageSize = 1000
 	}
 
-	var decryptedEvents [][]byte
 	var before *big.Int
 	for {
 		events, err := sg.GetUserEventsBySubTypes(ctx, applicationID, eventSubTypes, pageSize, before)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if len(events) == 0 {
 			break
@@ -68,17 +86,10 @@ func FetchAndDecryptUserEvents(
 		for _, ev := range events {
 			plain, err := crypto.Decrypt(teePubKey, &privKey, ev.EncryptedData)
 			if err != nil {
-				if errors.Is(err, crypto.ErrDecrypt) {
-					continue
-				}
 				continue
 			}
-			if filter != nil && !filter(plain) {
-				continue
-			}
-			decryptedEvents = append(decryptedEvents, plain)
-			if maxResults > 0 && len(decryptedEvents) >= maxResults {
-				return decryptedEvents, nil
+			if !visit(plain) {
+				return nil
 			}
 		}
 
@@ -88,5 +99,5 @@ func FetchAndDecryptUserEvents(
 		before = subgraph.ComputeSortKey(events[len(events)-1])
 	}
 
-	return decryptedEvents, nil
+	return nil
 }

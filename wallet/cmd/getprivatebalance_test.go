@@ -314,6 +314,56 @@ func TestGetPrivateBalance_USDC_FilteredFromMixedStream(t *testing.T) {
 	assert.NotContains(t, out, "0.012345")
 }
 
+func TestFindTokenBalanceScanDepth(t *testing.T) {
+	// Force multiple subgraph pages even within the default scan depth.
+	withUserEventsPageSize(t, 50)
+	user, err := crypto.GeneratePrivateKeyP521()
+	require.NoError(t, err)
+	tee, err := crypto.GeneratePrivateKeyP521()
+	require.NoError(t, err)
+	encrypt := func(address, balance string) []byte {
+		payload := `{"tokenAddress":"` + address + `","balance":"` + balance + `"}`
+		data, err := crypto.Encrypt(tee, user.PublicKey(), []byte(payload))
+		require.NoError(t, err)
+		return data
+	}
+	eth := encrypt(ethZeroAddrHex, "0x1")
+	usdc := encrypt(testUSDCAddrHex, "0x2")
+	older := encrypt(testUSDCAddrHex, "0x3")
+
+	for _, tc := range []struct {
+		name     string
+		position int // One-based, newest event first.
+		depth    int
+		want     string
+	}{
+		{"first", 1, 200, "0x2"},
+		{"hundredth", 100, 200, "0x2"},
+		{"past_first_batch", 101, 200, "0x2"},
+		{"custom_depth", 150, 150, "0x2"},
+		{"at_limit", 200, 200, "0x2"},
+		{"past_limit", 201, 200, ""},
+		{"small_limit", 3, 2, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			events := []subgraph.UserEvent{
+				{ApplicationID: testAppID, BlockNumber: 1, EncryptedData: older},
+				{ApplicationID: testAppID, BlockNumber: 2, EncryptedData: usdc},
+			}
+			for i := 1; i < tc.position; i++ {
+				events = append(events, subgraph.UserEvent{
+					ApplicationID: testAppID, BlockNumber: uint64(i + 2), EncryptedData: eth,
+				})
+			}
+			sg := subgraph.NewMockClient().WithUserEvents(testAppID, events)
+			got, err := findTokenBalance(context.Background(), sg, tee.PublicKey(), user,
+				testAppID, nil, testUSDCAddrHex, tc.depth)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
 // TestGetPrivateBalance_USDC_OnlyETHEventsReturnsNoBalance ensures the filter
 // never falls back to ETH when USDC is requested: even if the user has an
 // active ETH balance, asking for USDC must report "No USDC balance found" so
