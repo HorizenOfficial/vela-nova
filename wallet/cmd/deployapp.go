@@ -100,18 +100,7 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 	localSHA := hex.EncodeToString(localSHABytes[:])
 	expectedArtifactID := "sha256:" + localSHA
 
-	uploadResp, err := uploadWASM(ctx, serviceURL, wasmBytes)
-	if err != nil {
-		return fmt.Errorf("failed to upload wasm artifact: %w", err)
-	}
-	if uploadResp.WasmSHA256 != localSHA {
-		return fmt.Errorf("deploy upload hash mismatch: local=%s remote=%s", localSHA, uploadResp.WasmSHA256)
-	}
-	if uploadResp.ArtifactID != expectedArtifactID {
-		return fmt.Errorf("deploy upload artifactId mismatch: expected=%s remote=%s", expectedArtifactID, uploadResp.ArtifactID)
-	}
-
-	// Resolve --allowed-tokens to lowercase hex addresses and build ConstructorParams.
+	// Resolve the entire token list before uploading the WASM artifact.
 	// The guest keys AllowedTokens by the exact hex string; the runtime looks up using
 	// types.Address.Hex() which produces lowercase hex, so we normalize to match.
 	var ctorParams velacommon.ConstructorParams
@@ -144,6 +133,17 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 				return fmt.Errorf("failed to marshal constructor params: %w", err)
 			}
 		}
+	}
+
+	uploadResp, err := uploadWASM(ctx, serviceURL, wasmBytes)
+	if err != nil {
+		return fmt.Errorf("failed to upload wasm artifact: %w", err)
+	}
+	if uploadResp.WasmSHA256 != localSHA {
+		return fmt.Errorf("deploy upload hash mismatch: local=%s remote=%s", localSHA, uploadResp.WasmSHA256)
+	}
+	if uploadResp.ArtifactID != expectedArtifactID {
+		return fmt.Errorf("deploy upload artifactId mismatch: expected=%s remote=%s", expectedArtifactID, uploadResp.ArtifactID)
 	}
 
 	deployPayload, err := json.Marshal(velacommon.DeployDescriptor{

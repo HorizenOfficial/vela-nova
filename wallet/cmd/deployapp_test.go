@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/HorizenOfficial/vela-nova/wallet/app"
@@ -406,7 +407,9 @@ func TestDeployAppCommand_WithAllowedTokens(t *testing.T) {
 	tokens, err := app.LoadTokenRegistry(props)
 	require.NoError(t, err)
 
+	var uploads atomic.Int32
 	artifactServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		uploads.Add(1)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"artifactId": "sha256:" + shaHexStr,
 			"wasmSha256": shaHexStr,
@@ -432,6 +435,7 @@ func TestDeployAppCommand_WithAllowedTokens(t *testing.T) {
 	cmd.allowedTokens = []string{"MOCK", mockAddr, "ETH"}
 
 	require.NoError(t, cmd.Exec(context.Background()))
+	require.EqualValues(t, 1, uploads.Load())
 
 	// Decode the submitted deploy payload and inspect ConstructorParams
 	var payload struct {
@@ -612,7 +616,7 @@ func TestDeployAppCommand_NoAllowedTokens_OmitsConstructorParams(t *testing.T) {
 }
 
 // TestDeployAppCommand_WithAllowedTokens_UnknownSymbol verifies that an
-// unresolved token symbol produces a clear error and does not submit a request.
+// unresolved token symbol stops deployment before any WASM upload or submission.
 func TestDeployAppCommand_WithAllowedTokens_UnknownSymbol(t *testing.T) {
 	wasmBytes := []byte("dummy-wasm-module")
 	wasmPath := writeTempWASM(t, wasmBytes)
@@ -621,7 +625,9 @@ func TestDeployAppCommand_WithAllowedTokens_UnknownSymbol(t *testing.T) {
 	tokens, err := app.LoadTokenRegistry(nil) // registry with only ETH
 	require.NoError(t, err)
 
+	var uploads atomic.Int32
 	artifactServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		uploads.Add(1)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"artifactId": "sha256:" + shaHexStr,
 			"wasmSha256": shaHexStr,
@@ -642,10 +648,12 @@ func TestDeployAppCommand_WithAllowedTokens_UnknownSymbol(t *testing.T) {
 	cmd.SubgraphClient = cmdtestutil.SubgraphClientOK()
 	cmd.wasmPath = wasmPath
 	cmd.maxFeeValue = "100 wei"
-	cmd.allowedTokens = []string{"UNKNOWN"}
+	cmd.allowedTokens = []string{"ETH", "UNKNOWN"}
 
 	err = cmd.Exec(context.Background())
 	require.ErrorContains(t, err, "--allowed-tokens")
+	require.ErrorContains(t, err, "UNKNOWN")
+	require.Zero(t, uploads.Load(), "invalid token list must not upload WASM")
 	require.Empty(t, mockBC.deployPayload, "no request should be submitted when resolution fails")
 }
 
