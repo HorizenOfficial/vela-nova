@@ -52,14 +52,15 @@ func TestRequestReportCmd(t *testing.T) {
 		reportCmd := NewRequestReportCommand(cfg, blockchainClient)
 		reportCmd.SubgraphClient = testutil.SubgraphClientOK()
 		cmd := reportCmd.Command()
-		cmd.Flags().Set("max-value-fee", "100 wei")
+		cmd.SetArgs([]string{"--max-value-fee", "100 wei"})
 
 		go testutil.CompleteNextRequest(t, testHelper, big.NewInt(80), big.NewInt(20))
-		cmd.Run(cmd, nil)
+		runErr := cmd.Execute()
 
 		// Restore stdout
 		w.Close()
 		os.Stdout = old
+		require.NoError(t, runErr)
 
 		var buf bytes.Buffer
 		io.Copy(&buf, r)
@@ -71,12 +72,6 @@ func TestRequestReportCmd(t *testing.T) {
 	})
 
 	t.Run("Command failed", func(t *testing.T) {
-		// Redirect stdout
-		old := os.Stdout
-		r, w, err := os.Pipe()
-		require.NoError(t, err)
-		os.Stdout = w
-
 		// Execute the command
 		blockchainClient := testutil.SetupNewBlockChainClient(testHelper)
 		cfg := &app.Config{
@@ -90,22 +85,10 @@ func TestRequestReportCmd(t *testing.T) {
 		reportCmd := NewRequestReportCommand(cfg, blockchainClient)
 		reportCmd.SubgraphClient = testutil.SubgraphClientFailure()
 		cmd := reportCmd.Command()
-		cmd.Flags().Set("max-value-fee", "100 wei")
+		cmd.SetArgs([]string{"--max-value-fee", "100 wei"})
 
 		go testutil.FailNextRequest(t, testHelper)
-		cmd.Run(cmd, nil)
-
-		// Restore stdout
-		w.Close()
-		os.Stdout = old
-
-		var buf bytes.Buffer
-		io.Copy(&buf, r)
-		output := buf.String()
-
-		fmt.Println(output)
-		assert.Contains(t, output, "Deanonymization request failed: internal error (code 2)")
-
+		require.ErrorContains(t, cmd.Execute(), "Deanonymization request failed: internal error (code 2)")
 	})
 
 }

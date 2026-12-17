@@ -11,6 +11,7 @@ import (
 	"github.com/HorizenOfficial/vela-nova/wallet/cmd/testutil"
 	"github.com/HorizenOfficial/vela/pkg/crypto"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestPrivateTransfer(t *testing.T) {
@@ -45,19 +46,19 @@ func TestPrivateTransfer(t *testing.T) {
 		transferCmd := NewPrivateTransferCommand(cfg, client)
 		transferCmd.SubgraphClient = testutil.SubgraphClientOK()
 		cmd := transferCmd.Command()
-		cmd.Flags().Set("amount", "1 ETH")
-		cmd.Flags().Set("to", "0x0000000000000000000000000000000000000001")
-		cmd.Flags().Set("max-value-fee", "100 wei")
+		args := []string{"--amount", "1 ETH", "--to", "0x0000000000000000000000000000000000000001", "--max-value-fee", "100 wei"}
 		if invoiceID != "" {
-			cmd.Flags().Set("invoice-id", invoiceID)
+			args = append(args, "--invoice-id", invoiceID)
 		}
+		cmd.SetArgs(args)
 
 		go testutil.CompleteNextRequest(t, testHelper, big.NewInt(50), big.NewInt(50))
 
-		cmd.Run(cmd, nil)
+		runErr := cmd.Execute()
 
 		w.Close()
 		os.Stdout = old
+		require.NoError(t, runErr)
 
 		var buf bytes.Buffer
 		io.Copy(&buf, r)

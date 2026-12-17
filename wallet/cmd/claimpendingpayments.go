@@ -64,11 +64,7 @@ func (c *ClaimPendingPaymentsCommand) Command() *cobra.Command {
 		Use:   "claimpendingpayments",
 		Short: `claim pending payments to your public address (amounts coming from fee refunds or withdrawals not yet claimed)`,
 		Long:  `claim pending payments from the ProcessorEndpoint contract to your public address`,
-		Run: func(cmd *cobra.Command, args []string) {
-			if err := c.Exec(resolveContext(cmd)); err != nil {
-				fmt.Printf("Error: %v\n", err)
-			}
-		},
+		RunE:  runWalletCommand(c.Exec),
 	}
 	cmd.Flags().StringVarP(&c.token, "token", "k", "", "Token symbol or address (default: ETH)")
 	return cmd

@@ -2,10 +2,9 @@ package cmd
 
 import (
 	"bytes"
-	"math/big"
-	// "math/big"
 	"fmt"
 	"io"
+	"math/big"
 	"os"
 	"testing"
 
@@ -50,18 +49,17 @@ func TestWithdrawCmd(t *testing.T) {
 	withdrawCmd.SubgraphClient = testutil.SubgraphClientOK()
 	cmd := withdrawCmd.Command()
 
-	cmd.Flags().Set("amount", "333 wei")
-	cmd.Flags().Set("max-value-fee", "100 wei")
-	cmd.Flags().Set("to", key1.PublicKey().Address())
+	cmd.SetArgs([]string{"--amount", "333 wei", "--max-value-fee", "100 wei", "--to", key1.PublicKey().Address()})
 
 	// To be honest, it should be a StateUpdate but the test it is enough for now
 	go testutil.CompleteNextRequest(t, testHelper, big.NewInt(50), big.NewInt(50))
 
-	cmd.Run(cmd, nil)
+	runErr := cmd.Execute()
 
 	// Restore stdout
 	w.Close()
 	os.Stdout = old
+	require.NoError(t, runErr)
 
 	var buf bytes.Buffer
 	io.Copy(&buf, r)
@@ -73,12 +71,6 @@ func TestWithdrawCmd(t *testing.T) {
 }
 
 func TestWithdrawCmdFailure(t *testing.T) {
-	// Redirect stdout
-	old := os.Stdout
-	r, w, err := os.Pipe()
-	require.NoError(t, err)
-	os.Stdout = w
-
 	key1, err := crypto.GeneratePrivateKeySecp256k1()
 	require.NoError(t, err)
 	key2, err := crypto.GeneratePrivateKeyP521()
@@ -105,23 +97,9 @@ func TestWithdrawCmdFailure(t *testing.T) {
 	withdrawCmd.SubgraphClient = testutil.SubgraphClientFailure()
 	cmd := withdrawCmd.Command()
 
-	cmd.Flags().Set("amount", "333 wei")
-	cmd.Flags().Set("max-value-fee", "100 wei")
-	cmd.Flags().Set("to", key1.PublicKey().Address())
+	cmd.SetArgs([]string{"--amount", "333 wei", "--max-value-fee", "100 wei", "--to", key1.PublicKey().Address()})
 
 	go testutil.FailNextRequest(t, testHelper)
 
-	cmd.Run(cmd, nil)
-
-	// Restore stdout
-	w.Close()
-	os.Stdout = old
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
-
-	fmt.Println(output)
-	assert.Contains(t, output, "Withdrawal failed: internal error (code 2)")
-
+	require.ErrorContains(t, cmd.Execute(), "Withdrawal failed: internal error (code 2)")
 }

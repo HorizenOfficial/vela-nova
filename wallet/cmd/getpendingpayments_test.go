@@ -34,11 +34,13 @@ func TestGetPendingPaymentsCmd(t *testing.T) {
 	getPendingCmd := NewGetPendingPaymentsCommand(cfg, blockchainClient)
 	cmd := getPendingCmd.Command()
 
-	cmd.Run(cmd, nil)
+	cmd.SetArgs([]string{})
+	runErr := cmd.Execute()
 
 	// Restore stdout
 	w.Close()
 	os.Stdout = old
+	require.NoError(t, runErr)
 
 	var buf bytes.Buffer
 	io.Copy(&buf, r)
@@ -48,31 +50,7 @@ func TestGetPendingPaymentsCmd(t *testing.T) {
 }
 
 func TestGetPendingPaymentsCmdNoKey(t *testing.T) {
-	// Redirect stdout
-	old := os.Stdout
-	r, w, err := os.Pipe()
-	require.NoError(t, err)
-	os.Stdout = w
-
-	testHelper := setupSimTestHelper(t, nil)
-	defer testHelper.Close()
-
-	var blockchainClient blockchain.Client = testutil.SetupNewBlockChainClient(testHelper)
-
-	cfg := &app.Config{}
-	testutil.WriteTempConf(t, cfg)
-	getPendingCmd := NewGetPendingPaymentsCommand(cfg, blockchainClient)
-	cmd := getPendingCmd.Command()
-
-	cmd.Run(cmd, nil)
-
-	// Restore stdout
-	w.Close()
-	os.Stdout = old
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
-
-	assert.Contains(t, output, "Secp256k1 key not found")
+	cmd := NewGetPendingPaymentsCommand(&app.Config{}, nil).Command()
+	cmd.SetArgs([]string{})
+	require.ErrorContains(t, cmd.Execute(), "Secp256k1 key not found")
 }

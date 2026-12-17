@@ -29,6 +29,14 @@ func TestWalletCommandExitStatus(t *testing.T) {
 		{[]string{"deployapp", "--wasm", "dummy.wasm", "--max-value-fee", "invalid"}, "invalid max fee amount"},
 		{[]string{"deposit", "--amount", "1 ETH"}, "ApplicationID is not configured"},
 		{[]string{"registeruser"}, "ApplicationID is not configured"},
+		{[]string{"privatetransfer", "--amount", "1 ETH"}, "ApplicationID is not configured"},
+		{[]string{"withdraw", "--amount", "1 ETH"}, "ApplicationID is not configured"},
+		{[]string{"requestreport"}, "ApplicationID is not configured"},
+		{[]string{"downloadreport"}, "ApplicationID is not configured"},
+		{[]string{"getaddress"}, "Secp256k1 key not found"},
+		{[]string{"getpublicbalance"}, "Secp256k1 key not found"},
+		{[]string{"getpendingpayments"}, "Secp256k1 key not found"},
+		{[]string{"claimpendingpayments"}, "Secp256k1 key not found"},
 	} {
 		t.Run(tt.args[0], func(t *testing.T) {
 			args := append([]string{"-test.run=^TestWalletCommandExitStatus$", "--"}, tt.args...)
