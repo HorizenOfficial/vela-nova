@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/HorizenOfficial/vela-nova/wallet/app"
@@ -28,6 +29,8 @@ type deployAppTestBlockchainClient struct {
 	pending       []*common.Request
 	deployPayload []byte
 	nextID        byte
+	code          []byte // returned by CodeAt
+	codeErr       error  // returned by CodeAt
 }
 
 func (c *deployAppTestBlockchainClient) SubmitRequest(_ context.Context, protocolVersion uint8, applicationId common.ApplicationIdType, requestType common.RequestType, payload []byte, tokenAddress ethCommon.Address, assetAmount *big.Int, maxFeeValue *big.Int) (common.RequestIdType, uint64, error) {
@@ -56,6 +59,14 @@ func (c *deployAppTestBlockchainClient) SubmitDeployRequest(_ context.Context, p
 	c.deployPayload = payload
 	// Simulate contract assigning applicationId = 42
 	return common.NewApplicationId(42), requestID, 0, nil
+}
+
+func (c *deployAppTestBlockchainClient) SubmitDeployRequestWithTrigger(ctx context.Context, protocolVersion uint8, payload []byte, _ ethCommon.Address, maxFeeValue *big.Int) (common.ApplicationIdType, common.RequestIdType, uint64, error) {
+	return c.SubmitDeployRequest(ctx, protocolVersion, payload, maxFeeValue)
+}
+
+func (c *deployAppTestBlockchainClient) CodeAt(context.Context, ethCommon.Address) ([]byte, error) {
+	return c.code, c.codeErr
 }
 
 func (c *deployAppTestBlockchainClient) GetPendingRequests(_ context.Context) ([]*common.Request, error) {
@@ -710,6 +721,29 @@ func TestDeployAppCommand_WithDeployPayload_InvalidJSON(t *testing.T) {
 	require.ErrorContains(t, err, "--deploy-payload")
 	require.False(t, uploaded, "wasm must not be uploaded when --deploy-payload is invalid")
 	require.Empty(t, mockBC.deployPayload)
+}
+
+// TestDeployAppCommand_ChainConnectFails_NoUpload verifies that a plain deploy
+// connects to the chain before the upload, so bad chain settings fail first.
+func TestDeployAppCommand_ChainConnectFails_NoUpload(t *testing.T) {
+	wasmPath := writeTempWASM(t, []byte("dummy-wasm-module"))
+
+	var uploads atomic.Int32
+	artifactServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		uploads.Add(1)
+	}))
+	defer artifactServer.Close()
+
+	// No client and no chain settings: InitChainClient must fail.
+	cfg := &app.Config{AuthorityServiceURL: artifactServer.URL}
+
+	cmd := NewDeployAppCommand(cfg, nil, cmdtestutil.WriteTempConf(t, &app.Config{}))
+	cmd.wasmPath = wasmPath
+	cmd.maxFeeValue = "100 wei"
+
+	err := cmd.Exec(context.Background())
+	require.ErrorContains(t, err, "error connecting to rpc node")
+	require.EqualValues(t, 0, uploads.Load(), "wasm must not be uploaded when the chain connection fails")
 }
 
 // TestDeployAppCommand_DeployPayloadAndAllowedTokens_MutuallyExclusive verifies
