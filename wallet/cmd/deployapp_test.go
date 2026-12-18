@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"math/big"
 	"net/http"
@@ -31,6 +32,12 @@ type deployAppTestBlockchainClient struct {
 	nextID        byte
 	code          []byte // returned by CodeAt
 	codeErr       error  // returned by CodeAt
+
+	// expectTrigger opts in to the --trigger path. Without it, trigger-only
+	// calls fail, so a plain deploy that strays onto that path is caught.
+	expectTrigger bool
+	triggerCalls  int // calls to SubmitDeployRequestWithTrigger
+	codeAtCalls   int // calls to CodeAt
 }
 
 func (c *deployAppTestBlockchainClient) SubmitRequest(_ context.Context, protocolVersion uint8, applicationId common.ApplicationIdType, requestType common.RequestType, payload []byte, tokenAddress ethCommon.Address, assetAmount *big.Int, maxFeeValue *big.Int) (common.RequestIdType, uint64, error) {
@@ -62,10 +69,18 @@ func (c *deployAppTestBlockchainClient) SubmitDeployRequest(_ context.Context, p
 }
 
 func (c *deployAppTestBlockchainClient) SubmitDeployRequestWithTrigger(ctx context.Context, protocolVersion uint8, payload []byte, _ ethCommon.Address, maxFeeValue *big.Int) (common.ApplicationIdType, common.RequestIdType, uint64, error) {
+	c.triggerCalls++
+	if !c.expectTrigger {
+		return 0, common.RequestIdType{}, 0, errors.New("unexpected SubmitDeployRequestWithTrigger call in a plain deploy")
+	}
 	return c.SubmitDeployRequest(ctx, protocolVersion, payload, maxFeeValue)
 }
 
 func (c *deployAppTestBlockchainClient) CodeAt(context.Context, ethCommon.Address) ([]byte, error) {
+	c.codeAtCalls++
+	if !c.expectTrigger {
+		return nil, errors.New("unexpected CodeAt call in a plain deploy")
+	}
 	return c.code, c.codeErr
 }
 
@@ -165,6 +180,9 @@ func TestDeployAppCommand_Success(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NotEmpty(t, mockBC.deployPayload)
+	// Without --trigger, the trigger path is never taken.
+	require.Zero(t, mockBC.triggerCalls, "SubmitDeployRequestWithTrigger must not be called")
+	require.Zero(t, mockBC.codeAtCalls, "CodeAt must not be called")
 
 	var payload map[string]any
 	require.NoError(t, json.Unmarshal(mockBC.deployPayload, &payload))

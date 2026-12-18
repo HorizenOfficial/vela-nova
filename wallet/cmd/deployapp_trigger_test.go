@@ -226,6 +226,7 @@ func TestDeployAppCommand_WithTrigger_InvalidAddress(t *testing.T) {
 // client and an artifact server that counts uploads.
 func newMockTriggerDeploy(t *testing.T, mockBC *deployAppTestBlockchainClient, trigger ethCommon.Address) (*DeployAppCommand, *atomic.Int32) {
 	t.Helper()
+	mockBC.expectTrigger = true
 	wasmBytes := []byte("dummy-wasm-module")
 	sha := shaHex(wasmBytes)
 
