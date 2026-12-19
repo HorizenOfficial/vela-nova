@@ -11,9 +11,27 @@ import (
 	"github.com/HorizenOfficial/vela/pkg/crypto"
 	ethCommon "github.com/ethereum/go-ethereum/common"
 	"github.com/magiconair/properties"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestGetPublicBalanceCmd_RejectsPositionalArguments(t *testing.T) {
+	for _, args := range [][]string{
+		{"USDC"},
+		{"--token", "USDC", "ETH"},
+		{"--", "USDC"},
+	} {
+		cmd := NewGetPublicBalanceCommand(&app.Config{}).Command()
+		cmd.SetArgs(args)
+		cmd.SilenceUsage = true
+		cmd.SilenceErrors = true
+		cmd.PreRun = func(_ *cobra.Command, _ []string) {
+			t.Fatalf("unexpected execution for arguments %q", args)
+		}
+		require.ErrorContains(t, cmd.Execute(), "--token", "arguments %q", args)
+	}
+}
 
 // TestGetPublicBalanceCmd_ZeroBalance verifies the command prints "0 ETH" for
 // a freshly-generated (unfunded) wallet key. Uses an injected simulated chain
@@ -34,7 +52,9 @@ func TestGetPublicBalanceCmd_ZeroBalance(t *testing.T) {
 
 	cmd := NewGetPublicBalanceCommand(&app.Config{KeySecp: key})
 	cmd.Client = testHelper.Client()
-	require.NoError(t, cmd.Exec(t.Context()))
+	cobraCmd := cmd.Command()
+	cobraCmd.SetArgs([]string{})
+	require.NoError(t, cobraCmd.ExecuteContext(t.Context()))
 
 	w.Close()
 	var buf bytes.Buffer
@@ -103,7 +123,7 @@ func TestGetPublicBalanceCmd_ERC20_Balance(t *testing.T) {
 	registry, err := app.LoadTokenRegistry(props)
 	require.NoError(t, err)
 
-	runCmd := func() string {
+	runCmd := func(flag string) string {
 		old := os.Stdout
 		r, w, err := os.Pipe()
 		require.NoError(t, err)
@@ -113,8 +133,8 @@ func TestGetPublicBalanceCmd_ERC20_Balance(t *testing.T) {
 		cmd := NewGetPublicBalanceCommand(&app.Config{KeySecp: key, Tokens: registry})
 		cmd.Client = testHelper.Client()
 		cobraCmd := cmd.Command()
-		require.NoError(t, cobraCmd.Flags().Set("token", "MOCK"))
-		require.NoError(t, cmd.Exec(t.Context()))
+		cobraCmd.SetArgs([]string{flag, "MOCK"})
+		require.NoError(t, cobraCmd.ExecuteContext(t.Context()))
 
 		w.Close()
 		var buf bytes.Buffer
@@ -126,7 +146,7 @@ func TestGetPublicBalanceCmd_ERC20_Balance(t *testing.T) {
 	// Before mint: zero MOCK. Confirms the ERC-20 path works for a fresh
 	// (never-minted-to) address and exercises the FormatAmount zero branch
 	// for a non-18-decimal token.
-	assert.Contains(t, runCmd(), "0 MOCK")
+	assert.Contains(t, runCmd("--token"), "0 MOCK")
 
 	// Mint 1000 MOCK (raw = 1000 * 10^6). The decimal count is the point —
 	// a hardcoded 10^18 divisor would print "0.000000000001 MOCK" instead.
@@ -134,5 +154,5 @@ func TestGetPublicBalanceCmd_ERC20_Balance(t *testing.T) {
 	mintAmount := new(big.Int).Mul(big.NewInt(1000), mockUnit)
 	testHelper.WaitMined(testHelper.MintERC20(userAddr, mintAmount))
 
-	assert.Contains(t, runCmd(), "1000 MOCK")
+	assert.Contains(t, runCmd("-k"), "1000 MOCK")
 }
