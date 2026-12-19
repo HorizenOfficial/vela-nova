@@ -94,7 +94,7 @@ func (c *WithdrawCommand) Exec(ctx context.Context) error {
 	}
 
 	fmt.Println("Withdrawal completed successfully, funds moved from the private state to the bridge contract and ready to be claimed")
-	fmt.Printf("IMPORTANT: execute 'claimpendingpayments --token %s' to receive funds in your public address\n", tokenInfo.Symbol)
+	fmt.Printf("Run 'claimpendingpayments --token %s' from the recipient wallet (%s).\n", tokenInfo.Symbol, receiver.Hex())
 	return nil
 }
 
