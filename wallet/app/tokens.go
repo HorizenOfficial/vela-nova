@@ -190,12 +190,17 @@ func FormatTokenAmount(amount *big.Int, decimals uint8, symbol string) string {
 	return formatted
 }
 
-// ParseTokenAmount parses a decimal string into raw units for the given decimals.
+// ParseTokenAmount parses an unsigned decimal string into raw token units.
 // E.g. ParseTokenAmount("100.5", 6) → 100500000
 func ParseTokenAmount(amountStr string, decimals uint8) (*big.Int, error) {
 	amountStr = strings.TrimSpace(amountStr)
 	if amountStr == "" {
 		return nil, fmt.Errorf("empty amount")
+	}
+	// SetString accepts a sign on either part. Splitting first would turn
+	// "-0.5" into a positive amount and allow inputs such as "1.-5".
+	if amountStr == "." || strings.ContainsAny(amountStr, "+-") {
+		return nil, fmt.Errorf("expected an unsigned decimal amount")
 	}
 
 	multiplier := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(decimals)), nil)
