@@ -21,6 +21,7 @@ import (
 	"github.com/HorizenOfficial/vela/pkg/common"
 	ethCommon "github.com/ethereum/go-ethereum/common"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 type DeployAppCommand struct {
@@ -29,9 +30,9 @@ type DeployAppCommand struct {
 	wasmPath      string
 	confFile      string // path to wallet.conf for persisting ApplicationID
 	allowedTokens []string
-	deployPayload string    // raw JSON constructor params; mutually exclusive with allowedTokens
-	trigger       string    // optional trigger contract address registered with the deploy
-	out           io.Writer // command output; os.Stdout by default
+	deployPayload string      // raw JSON constructor params; mutually exclusive with allowedTokens
+	triggerFlag   *pflag.Flag // distinguish an omitted --trigger from an explicitly empty address
+	out           io.Writer   // command output; os.Stdout by default
 }
 
 func NewDeployAppCommand(config *app.Config, blockchainClient blockchain.Client, confFile string) *DeployAppCommand {
@@ -61,9 +62,10 @@ func (c *DeployAppCommand) Command() *cobra.Command {
 	cmd.Flags().StringVar(&c.deployPayload, "deploy-payload", "",
 		"Arbitrary JSON string sent as the deploy payload (constructor params) to the app. "+
 			"Only checked to be valid JSON. Cannot be combined with --allowed-tokens.")
-	cmd.Flags().StringVar(&c.trigger, "trigger", "",
+	cmd.Flags().String("trigger", "",
 		"Address of a trigger contract to register for the deployed app. "+
 			"Must be an existing contract on the chain.")
+	c.triggerFlag = cmd.Flags().Lookup("trigger")
 	cmd.MarkFlagsMutuallyExclusive("allowed-tokens", "deploy-payload")
 	_ = cmd.MarkFlagRequired("wasm")
 	return cmd
@@ -91,9 +93,10 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 		}
 	}
 
+	withTrigger := c.triggerFlag != nil && c.triggerFlag.Changed
 	var triggerAddr ethCommon.Address
-	if c.trigger != "" {
-		if triggerAddr, err = parseTriggerAddress(c.trigger); err != nil {
+	if withTrigger {
+		if triggerAddr, err = parseTriggerAddress(c.triggerFlag.Value.String()); err != nil {
 			return err
 		}
 	}
@@ -111,12 +114,20 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 		return fmt.Errorf("wasm file %q is empty", c.wasmPath)
 	}
 
+	// Only a client created from wallet.conf uses its ProcessorAddress.
+	if withTrigger && c.BlockchainClient == nil {
+		processor := c.Config.ProcessorEndpointAddress
+		if processor == nil || *processor == (ethCommon.Address{}) {
+			return fmt.Errorf("missing required configuration: ProcessorAddress must be a non-zero address to deploy with a trigger")
+		}
+	}
+
 	// Connect before the upload so bad chain settings or a bad trigger fail first.
 	if err := c.InitChainClient(ctx); err != nil {
 		return fmt.Errorf("error connecting to rpc node: %w", err)
 	}
 	defer c.CloseClient()
-	if c.trigger != "" {
+	if withTrigger {
 		if err := requireContract(ctx, c.BlockchainClient, triggerAddr); err != nil {
 			return err
 		}
@@ -186,7 +197,7 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 		appID     common.ApplicationIdType
 		requestID common.RequestIdType
 	)
-	if c.trigger != "" {
+	if withTrigger {
 		appID, requestID, _, err = c.BlockchainClient.SubmitDeployRequestWithTrigger(ctx, PROTOCOL_VERSION, deployPayload, triggerAddr, maxFeeValue)
 	} else {
 		appID, requestID, _, err = c.BlockchainClient.SubmitDeployRequest(ctx, PROTOCOL_VERSION, deployPayload, maxFeeValue)
@@ -224,7 +235,7 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 
 	if waitErr != nil {
 		// Timeout path — ID is saved but confirmation was not received.
-		if c.trigger != "" {
+		if withTrigger {
 			return fmt.Errorf("deploy confirmation timed out (ApplicationID %d saved to %s; trigger %s stays registered only if the deploy succeeds): %w",
 				appID, c.confFile, triggerAddr.Hex(), waitErr)
 		}
@@ -233,7 +244,7 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 
 	fmt.Fprintf(c.out, "Deploy app completed successfully. ApplicationID: %d\n", appID)
 	// The contract rolls the trigger back if the deploy fails, so report it only now.
-	if c.trigger != "" {
+	if withTrigger {
 		fmt.Fprintf(c.out, "Trigger contract %s registered for ApplicationID %d\n", triggerAddr.Hex(), appID)
 	}
 	return nil
