@@ -2,9 +2,11 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"math/big"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/HorizenOfficial/vela-nova/wallet/app"
@@ -73,4 +75,18 @@ func TestPrivateTransfer(t *testing.T) {
 		output := doTransfer(t, "INV-2025-001")
 		assert.Contains(t, output, "Private transfer completed successfully")
 	})
+
+	t.Run("Exactly100UTF8Bytes", func(t *testing.T) {
+		output := doTransfer(t, strings.Repeat("Я", 50))
+		assert.Contains(t, output, "Private transfer completed successfully")
+	})
+}
+
+func TestPrivateTransferInvoiceLimitBeforeRPC(t *testing.T) {
+	for _, id := range []string{strings.Repeat("a", 101), strings.Repeat("Я", 51)} {
+		cmd := NewPrivateTransferCommand(&app.Config{ApplicationID: 1}, nil)
+		cmd.receiver = "0x0000000000000000000000000000000000000001"
+		cmd.value, cmd.maxFeeValue, cmd.invoiceID = "1 ETH", "100 wei", id
+		assert.EqualError(t, cmd.Exec(context.Background()), "invoice_id exceeds maximum length of 100 UTF-8 bytes")
+	}
 }

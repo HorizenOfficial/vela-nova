@@ -9,6 +9,7 @@ import (
 // Now returns the current Unix timestamp. Defined as a variable so tests can override it.
 var Now = func() int64 { return time.Now().Unix() }
 
+// MaxInvoiceIDLength limits the UTF-8 byte length of a transfer invoice ID.
 const MaxInvoiceIDLength = 100
 const MaxTransactions = 50
 
