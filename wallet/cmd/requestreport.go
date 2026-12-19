@@ -41,11 +41,6 @@ func (c *RequestReportCommand) Exec(ctx context.Context) (common.RequestIdType, 
 		return common.RequestIdType{}, fmt.Errorf("invalid max fee amount: %w", err)
 	}
 
-	if err := c.InitChainClient(ctx); err != nil {
-		return common.RequestIdType{}, fmt.Errorf("connecting to rpc node: %w", err)
-	}
-	defer c.CloseClient()
-
 	if c.reportType != "" && c.reportType != "balances" && c.reportType != "tx_history" {
 		return common.RequestIdType{}, fmt.Errorf("unsupported report type %q (must be 'balances' or 'tx_history')", c.reportType)
 	}
@@ -65,6 +60,14 @@ func (c *RequestReportCommand) Exec(ctx context.Context) (common.RequestIdType, 
 		}
 		deanonInstruction.Address = addr
 	}
+	if c.reportType == "tx_history" && deanonInstruction.Address.IsZero() {
+		return common.RequestIdType{}, fmt.Errorf("tx_history report requires a non-zero address")
+	}
+
+	if err := c.InitChainClient(ctx); err != nil {
+		return common.RequestIdType{}, fmt.Errorf("connecting to rpc node: %w", err)
+	}
+	defer c.CloseClient()
 
 	payload := runtimeapp.PayloadInstructions{Deanonymize: &deanonInstruction}
 	encryptedPayload, err := c.EncryptPayload(&payload, ctx)
