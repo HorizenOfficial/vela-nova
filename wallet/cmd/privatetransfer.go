@@ -111,11 +111,7 @@ func (c *PrivateTransferCommand) Command() *cobra.Command {
 		Use:   "privatetransfer",
 		Short: `submits a private transfer request to a receiver address`,
 		Long:  `submits a private transfer request to a receiver address`,
-		Run: func(cmd *cobra.Command, args []string) {
-			if err := c.Exec(resolveContext(cmd)); err != nil {
-				fmt.Printf("Error: %v\n", err)
-			}
-		},
+		RunE:  runWalletCommand(c.Exec),
 	}
 	cmd.Flags().StringVarP(&c.value, "amount", "a", "", "The amount to transfer (e.g., '1.5 ETH', '100' for ERC-20)")
 	cmd.Flags().StringVarP(&c.receiver, "to", "t", "", "The receiver address of the private transfer")

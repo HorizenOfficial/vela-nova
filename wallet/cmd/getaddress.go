@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/HorizenOfficial/vela-nova/wallet/app"
@@ -22,13 +23,13 @@ func (c *GetAddressCommand) Command() *cobra.Command {
 		Use:   "getaddress",
 		Short: `display Ethereum public address of this wallet`,
 		Long:  `display Ethereum public address of this wallet`,
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: runWalletCommand(func(context.Context) error {
 			if c.Config.KeySecp == nil {
-				fmt.Println("Error: Secp256k1 key not found in the wallet")
-				return
+				return fmt.Errorf("Secp256k1 key not found in the wallet")
 			}
 			fmt.Println(c.Config.KeySecp.PublicKey().Address())
-		},
+			return nil
+		}),
 	}
 	return cmd
 }

@@ -18,6 +18,8 @@ import (
 	runtimeapp "github.com/HorizenOfficial/vela-nova/payment-app/app"
 	"github.com/HorizenOfficial/vela-nova/wallet/app"
 	"github.com/HorizenOfficial/vela/pkg/blockchain"
+	"github.com/HorizenOfficial/vela/pkg/common"
+	ethCommon "github.com/ethereum/go-ethereum/common"
 	"github.com/spf13/cobra"
 )
 
@@ -27,13 +29,16 @@ type DeployAppCommand struct {
 	wasmPath      string
 	confFile      string // path to wallet.conf for persisting ApplicationID
 	allowedTokens []string
-	deployPayload string // raw JSON constructor params; mutually exclusive with allowedTokens
+	deployPayload string    // raw JSON constructor params; mutually exclusive with allowedTokens
+	trigger       string    // optional trigger contract address registered with the deploy
+	out           io.Writer // command output; os.Stdout by default
 }
 
 func NewDeployAppCommand(config *app.Config, blockchainClient blockchain.Client, confFile string) *DeployAppCommand {
 	return &DeployAppCommand{
 		ChainCommand: app.NewChainCommand(config, blockchainClient),
 		confFile:     confFile,
+		out:          os.Stdout,
 	}
 }
 
@@ -42,11 +47,7 @@ func (c *DeployAppCommand) Command() *cobra.Command {
 		Use:   "deployapp",
 		Short: `Uploads a wasm artifact and triggers app deployment`,
 		Long:  `Uploads a wasm artifact to the authority service and submits a deploy request with an artifact descriptor payload.`,
-		Run: func(cmd *cobra.Command, args []string) {
-			if err := c.Exec(context.Background()); err != nil {
-				fmt.Printf("Error: %v\n", err)
-			}
-		},
+		RunE:  runWalletCommand(c.Exec),
 	}
 	cmd.Flags().StringVarP(&c.maxFeeValue, "max-value-fee", "f", "100 wei", "Maximum fee value reserved for this request (e.g., 0.1 ETH)")
 	cmd.Flags().StringVar(&c.wasmPath, "wasm", "", "Path to wasm module file to upload and deploy")
@@ -56,6 +57,9 @@ func (c *DeployAppCommand) Command() *cobra.Command {
 	cmd.Flags().StringVar(&c.deployPayload, "deploy-payload", "",
 		"Arbitrary JSON string sent as the deploy payload (constructor params) to the app. "+
 			"Only checked to be valid JSON. Cannot be combined with --allowed-tokens.")
+	cmd.Flags().StringVar(&c.trigger, "trigger", "",
+		"Address of a trigger contract to register for the deployed app. "+
+			"Must be an existing contract on the chain.")
 	cmd.MarkFlagsMutuallyExclusive("allowed-tokens", "deploy-payload")
 	_ = cmd.MarkFlagRequired("wasm")
 	return cmd
@@ -83,6 +87,13 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 		}
 	}
 
+	var triggerAddr ethCommon.Address
+	if c.trigger != "" {
+		if triggerAddr, err = parseTriggerAddress(c.trigger); err != nil {
+			return err
+		}
+	}
+
 	serviceURL, err := c.resolveArtifactServiceURL()
 	if err != nil {
 		return err
@@ -94,6 +105,17 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 	}
 	if len(wasmBytes) == 0 {
 		return fmt.Errorf("wasm file %q is empty", c.wasmPath)
+	}
+
+	// Connect before the upload so bad chain settings or a bad trigger fail first.
+	if err := c.InitChainClient(ctx); err != nil {
+		return fmt.Errorf("error connecting to rpc node: %w", err)
+	}
+	defer c.CloseClient()
+	if c.trigger != "" {
+		if err := requireContract(ctx, c.BlockchainClient, triggerAddr); err != nil {
+			return err
+		}
 	}
 
 	localSHABytes := sha256.Sum256(wasmBytes)
@@ -156,18 +178,21 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 		return fmt.Errorf("failed to encode deploy descriptor payload: %w", err)
 	}
 
-	if err := c.InitChainClient(ctx); err != nil {
-		return fmt.Errorf("error connecting to rpc node: %w", err)
+	var (
+		appID     common.ApplicationIdType
+		requestID common.RequestIdType
+	)
+	if c.trigger != "" {
+		appID, requestID, _, err = c.BlockchainClient.SubmitDeployRequestWithTrigger(ctx, PROTOCOL_VERSION, deployPayload, triggerAddr, maxFeeValue)
+	} else {
+		appID, requestID, _, err = c.BlockchainClient.SubmitDeployRequest(ctx, PROTOCOL_VERSION, deployPayload, maxFeeValue)
 	}
-	defer c.BlockchainClient.Close()
-
-	appID, requestID, _, err := c.BlockchainClient.SubmitDeployRequest(ctx, PROTOCOL_VERSION, deployPayload, maxFeeValue)
 	if err != nil {
 		return fmt.Errorf("error sending request to deploy app: %w", err)
 	}
 
-	fmt.Printf("Deploy request submitted. Assigned ApplicationID: %d\n", appID)
-	fmt.Println("Waiting for deploy confirmation from Vela")
+	fmt.Fprintf(c.out, "Deploy request submitted. Assigned ApplicationID: %d\n", appID)
+	fmt.Fprintln(c.out, "Waiting for deploy confirmation from Vela")
 	waitErr := c.WaitForDeployRequestCompleted(requestID, ctx)
 
 	if waitErr != nil && !errors.Is(waitErr, app.ErrPollingTimeout) {
@@ -191,14 +216,22 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 	if err := app.SaveApplicationID(c.confFile, appID); err != nil {
 		return fmt.Errorf("failed to save ApplicationID to %s: %w", c.confFile, err)
 	}
-	fmt.Printf("ApplicationID=%d saved to %s\n", appID, c.confFile)
+	fmt.Fprintf(c.out, "ApplicationID=%d saved to %s\n", appID, c.confFile)
 
 	if waitErr != nil {
 		// Timeout path — ID is saved but confirmation was not received.
+		if c.trigger != "" {
+			return fmt.Errorf("deploy confirmation timed out (ApplicationID %d saved to %s; trigger %s stays registered only if the deploy succeeds): %w",
+				appID, c.confFile, triggerAddr.Hex(), waitErr)
+		}
 		return fmt.Errorf("deploy confirmation timed out (ApplicationID %d saved to %s): %w", appID, c.confFile, waitErr)
 	}
 
-	fmt.Printf("Deploy app completed successfully. ApplicationID: %d\n", appID)
+	fmt.Fprintf(c.out, "Deploy app completed successfully. ApplicationID: %d\n", appID)
+	// The contract rolls the trigger back if the deploy fails, so report it only now.
+	if c.trigger != "" {
+		fmt.Fprintf(c.out, "Trigger contract %s registered for ApplicationID %d\n", triggerAddr.Hex(), appID)
+	}
 	return nil
 }
 

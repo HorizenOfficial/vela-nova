@@ -90,11 +90,10 @@ func (c *RequestReportCommand) Command() *cobra.Command {
 		Use:   "requestreport",
 		Short: `requests a deanonymization report of the Nova app`,
 		Long:  `requests a deanonymization report of the Nova app. Use --report-type to select 'balances' (default) or 'tx_history'.`,
-		Run: func(cmd *cobra.Command, args []string) {
-			if _, err := c.Exec(resolveContext(cmd)); err != nil {
-				fmt.Printf("Error: %v\n", err)
-			}
-		},
+		RunE: runWalletCommand(func(ctx context.Context) error {
+			_, err := c.Exec(ctx)
+			return err
+		}),
 	}
 	cmd.Flags().StringVarP(&c.maxFeeValue, "max-value-fee", "f", "100 wei", "Maximum fee value reserved for this request (e.g., 0.1 ETH)")
 	cmd.Flags().StringVar(&c.reportType, "report-type", "", "Report type: 'balances' (default) or 'tx_history'")

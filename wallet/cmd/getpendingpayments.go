@@ -54,14 +54,14 @@ func (c *GetPendingPaymentsCommand) Command() *cobra.Command {
 		Use:   "getpendingpayments",
 		Short: `display pending payments for your public address (amounts coming from fee refunds or withdrawals not yet claimed)`,
 		Long:  `display pending payments for this wallet address (amounts coming from fee refunds or withdrawals not yet claimed) on the ProcessorEndpoint contract`,
-		Run: func(cmd *cobra.Command, args []string) {
-			amount, tokenInfo, err := c.Exec(resolveContext(cmd))
+		RunE: runWalletCommand(func(ctx context.Context) error {
+			amount, tokenInfo, err := c.Exec(ctx)
 			if err != nil {
-				fmt.Printf("Error: %v\n", err)
-				return
+				return err
 			}
 			fmt.Printf("Pending claims: %s\n", c.Config.Tokens.FormatAmount(amount, tokenInfo))
-		},
+			return nil
+		}),
 	}
 	cmd.Flags().StringVarP(&c.token, "token", "k", "", "Token symbol or address (default: ETH)")
 	return cmd

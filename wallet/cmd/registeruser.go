@@ -74,11 +74,7 @@ func (c *RegisterUserCommand) Command() *cobra.Command {
 		Use:   "registeruser",
 		Short: `register the association [address, encryption key (P521)] of the wallet into the Vela system`,
 		Long:  `register the association [address, encryption key (P521)] of the wallet into the Vela system`,
-		Run: func(cmd *cobra.Command, args []string) {
-			if err := c.Exec(resolveContext(cmd)); err != nil {
-				fmt.Printf("Error: %v\n", err)
-			}
-		},
+		RunE:  runWalletCommand(c.Exec),
 	}
 	cmd.Flags().StringVarP(&c.maxFeeValue, "max-value-fee", "f", "100 wei", "Maximum fee value reserved for this request (e.g., 0.1 ETH)")
 	return cmd
