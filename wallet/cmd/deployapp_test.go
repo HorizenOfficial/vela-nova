@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"math/big"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/HorizenOfficial/vela-nova/wallet/app"
@@ -28,6 +30,14 @@ type deployAppTestBlockchainClient struct {
 	pending       []*common.Request
 	deployPayload []byte
 	nextID        byte
+	code          []byte // returned by CodeAt
+	codeErr       error  // returned by CodeAt
+
+	// expectTrigger opts in to the --trigger path. Without it, trigger-only
+	// calls fail, so a plain deploy that strays onto that path is caught.
+	expectTrigger bool
+	triggerCalls  int // calls to SubmitDeployRequestWithTrigger
+	codeAtCalls   int // calls to CodeAt
 }
 
 func (c *deployAppTestBlockchainClient) SubmitRequest(_ context.Context, protocolVersion uint8, applicationId common.ApplicationIdType, requestType common.RequestType, payload []byte, tokenAddress ethCommon.Address, assetAmount *big.Int, maxFeeValue *big.Int) (common.RequestIdType, uint64, error) {
@@ -56,6 +66,22 @@ func (c *deployAppTestBlockchainClient) SubmitDeployRequest(_ context.Context, p
 	c.deployPayload = payload
 	// Simulate contract assigning applicationId = 42
 	return common.NewApplicationId(42), requestID, 0, nil
+}
+
+func (c *deployAppTestBlockchainClient) SubmitDeployRequestWithTrigger(ctx context.Context, protocolVersion uint8, payload []byte, _ ethCommon.Address, maxFeeValue *big.Int) (common.ApplicationIdType, common.RequestIdType, uint64, error) {
+	c.triggerCalls++
+	if !c.expectTrigger {
+		return 0, common.RequestIdType{}, 0, errors.New("unexpected SubmitDeployRequestWithTrigger call in a plain deploy")
+	}
+	return c.SubmitDeployRequest(ctx, protocolVersion, payload, maxFeeValue)
+}
+
+func (c *deployAppTestBlockchainClient) CodeAt(context.Context, ethCommon.Address) ([]byte, error) {
+	c.codeAtCalls++
+	if !c.expectTrigger {
+		return nil, errors.New("unexpected CodeAt call in a plain deploy")
+	}
+	return c.code, c.codeErr
 }
 
 func (c *deployAppTestBlockchainClient) GetPendingRequests(_ context.Context) ([]*common.Request, error) {
@@ -154,6 +180,9 @@ func TestDeployAppCommand_Success(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NotEmpty(t, mockBC.deployPayload)
+	// Without --trigger, the trigger path is never taken.
+	require.Zero(t, mockBC.triggerCalls, "SubmitDeployRequestWithTrigger must not be called")
+	require.Zero(t, mockBC.codeAtCalls, "CodeAt must not be called")
 
 	var payload map[string]any
 	require.NoError(t, json.Unmarshal(mockBC.deployPayload, &payload))
@@ -406,7 +435,9 @@ func TestDeployAppCommand_WithAllowedTokens(t *testing.T) {
 	tokens, err := app.LoadTokenRegistry(props)
 	require.NoError(t, err)
 
+	var uploads atomic.Int32
 	artifactServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		uploads.Add(1)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"artifactId": "sha256:" + shaHexStr,
 			"wasmSha256": shaHexStr,
@@ -432,6 +463,7 @@ func TestDeployAppCommand_WithAllowedTokens(t *testing.T) {
 	cmd.allowedTokens = []string{"MOCK", mockAddr, "ETH"}
 
 	require.NoError(t, cmd.Exec(context.Background()))
+	require.EqualValues(t, 1, uploads.Load())
 
 	// Decode the submitted deploy payload and inspect ConstructorParams
 	var payload struct {
@@ -611,8 +643,31 @@ func TestDeployAppCommand_NoAllowedTokens_OmitsConstructorParams(t *testing.T) {
 			"found: %v", payload["constructorParams"])
 }
 
+func TestDeployAppCommand_UnknownTokenBeforeFileReadOrChainInit(t *testing.T) {
+	tokens, err := app.LoadTokenRegistry(nil)
+	require.NoError(t, err)
+	cfg := &app.Config{AuthorityServiceURL: "http://127.0.0.1:0", Tokens: tokens}
+
+	// Neither a missing file nor missing RPC settings should hide the token error.
+	for name, path := range map[string]string{
+		"missing WASM": filepath.Join(t.TempDir(), "missing.wasm"),
+		"missing RPC":  writeTempWASM(t, []byte("wasm")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			cmd := NewDeployAppCommand(cfg, nil, "")
+			cmd.wasmPath = path
+			cmd.maxFeeValue = "100 wei"
+			cmd.allowedTokens = []string{"ETH", "UNKNOWN"}
+
+			err := cmd.Exec(context.Background())
+			require.ErrorContains(t, err, "--allowed-tokens")
+			require.ErrorContains(t, err, "UNKNOWN")
+		})
+	}
+}
+
 // TestDeployAppCommand_WithAllowedTokens_UnknownSymbol verifies that an
-// unresolved token symbol produces a clear error and does not submit a request.
+// unresolved token symbol stops deployment before any WASM upload or submission.
 func TestDeployAppCommand_WithAllowedTokens_UnknownSymbol(t *testing.T) {
 	wasmBytes := []byte("dummy-wasm-module")
 	wasmPath := writeTempWASM(t, wasmBytes)
@@ -621,7 +676,9 @@ func TestDeployAppCommand_WithAllowedTokens_UnknownSymbol(t *testing.T) {
 	tokens, err := app.LoadTokenRegistry(nil) // registry with only ETH
 	require.NoError(t, err)
 
+	var uploads atomic.Int32
 	artifactServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		uploads.Add(1)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"artifactId": "sha256:" + shaHexStr,
 			"wasmSha256": shaHexStr,
@@ -642,10 +699,12 @@ func TestDeployAppCommand_WithAllowedTokens_UnknownSymbol(t *testing.T) {
 	cmd.SubgraphClient = cmdtestutil.SubgraphClientOK()
 	cmd.wasmPath = wasmPath
 	cmd.maxFeeValue = "100 wei"
-	cmd.allowedTokens = []string{"UNKNOWN"}
+	cmd.allowedTokens = []string{"ETH", "UNKNOWN"}
 
 	err = cmd.Exec(context.Background())
 	require.ErrorContains(t, err, "--allowed-tokens")
+	require.ErrorContains(t, err, "UNKNOWN")
+	require.Zero(t, uploads.Load(), "invalid token list must not upload WASM")
 	require.Empty(t, mockBC.deployPayload, "no request should be submitted when resolution fails")
 }
 
