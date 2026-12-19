@@ -32,16 +32,14 @@ type DeployAppCommand struct {
 	allowedTokens []string
 	deployPayload string      // raw JSON constructor params; mutually exclusive with allowedTokens
 	triggerFlag   *pflag.Flag // distinguish an omitted --trigger from an explicitly empty address
-
-	// TriggerBackend is an optional injected chain backend for the --trigger
-	// path. When nil, Exec dials Config.RpcUrl.
-	TriggerBackend TriggerBackend
+	out           io.Writer   // command output; os.Stdout by default
 }
 
 func NewDeployAppCommand(config *app.Config, blockchainClient blockchain.Client, confFile string) *DeployAppCommand {
 	return &DeployAppCommand{
 		ChainCommand: app.NewChainCommand(config, blockchainClient),
 		confFile:     confFile,
+		out:          os.Stdout,
 	}
 }
 
@@ -52,7 +50,7 @@ func (c *DeployAppCommand) Command() *cobra.Command {
 		Long:  `Uploads a wasm artifact to the authority service and submits a deploy request with an artifact descriptor payload.`,
 		Run: func(cmd *cobra.Command, args []string) {
 			if err := c.Exec(context.Background()); err != nil {
-				fmt.Printf("Error: %v\n", err)
+				fmt.Fprintf(c.out, "Error: %v\n", err)
 			}
 		},
 	}
@@ -116,27 +114,23 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 		return fmt.Errorf("wasm file %q is empty", c.wasmPath)
 	}
 
-	// Check the trigger before uploading anything.
-	var triggerBackend TriggerBackend
-	if withTrigger {
-		if c.Config.ProcessorEndpointAddress == nil || *c.Config.ProcessorEndpointAddress == (ethCommon.Address{}) {
+	// Only a client created from wallet.conf uses its ProcessorAddress.
+	if withTrigger && c.BlockchainClient == nil {
+		processor := c.Config.ProcessorEndpointAddress
+		if processor == nil || *processor == (ethCommon.Address{}) {
 			return fmt.Errorf("missing required configuration: ProcessorAddress must be a non-zero address to deploy with a trigger")
 		}
-		if c.Config.KeySecp == nil ||
-			(c.TriggerBackend == nil && strings.TrimSpace(c.Config.RpcUrl) == "") {
-			return fmt.Errorf("missing required configuration fields (secp256k1 key, rpcUrl) to deploy with a trigger")
-		}
-		backend, cleanup, err := c.resolveTriggerBackend(ctx)
-		if err != nil {
-			return fmt.Errorf("error connecting to rpc node: %w", err)
-		}
-		if cleanup != nil {
-			defer cleanup()
-		}
-		if err := requireContract(ctx, backend, triggerAddr); err != nil {
+	}
+
+	// Connect before the upload so bad chain settings or a bad trigger fail first.
+	if err := c.InitChainClient(ctx); err != nil {
+		return fmt.Errorf("error connecting to rpc node: %w", err)
+	}
+	defer c.CloseClient()
+	if withTrigger {
+		if err := requireContract(ctx, c.BlockchainClient, triggerAddr); err != nil {
 			return err
 		}
-		triggerBackend = backend
 	}
 
 	localSHABytes := sha256.Sum256(wasmBytes)
@@ -203,24 +197,17 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 		appID     common.ApplicationIdType
 		requestID common.RequestIdType
 	)
-	if triggerBackend != nil {
-		appID, requestID, err = c.submitDeployRequestWithTrigger(ctx, triggerBackend, deployPayload, triggerAddr, maxFeeValue)
-		if err == nil {
-			fmt.Printf("Trigger contract %s registered for the deploy request\n", triggerAddr.Hex())
-		}
+	if withTrigger {
+		appID, requestID, _, err = c.BlockchainClient.SubmitDeployRequestWithTrigger(ctx, PROTOCOL_VERSION, deployPayload, triggerAddr, maxFeeValue)
 	} else {
-		if err := c.InitChainClient(ctx); err != nil {
-			return fmt.Errorf("error connecting to rpc node: %w", err)
-		}
-		defer c.BlockchainClient.Close()
 		appID, requestID, _, err = c.BlockchainClient.SubmitDeployRequest(ctx, PROTOCOL_VERSION, deployPayload, maxFeeValue)
 	}
 	if err != nil {
 		return fmt.Errorf("error sending request to deploy app: %w", err)
 	}
 
-	fmt.Printf("Deploy request submitted. Assigned ApplicationID: %d\n", appID)
-	fmt.Println("Waiting for deploy confirmation from Vela")
+	fmt.Fprintf(c.out, "Deploy request submitted. Assigned ApplicationID: %d\n", appID)
+	fmt.Fprintln(c.out, "Waiting for deploy confirmation from Vela")
 	waitErr := c.WaitForDeployRequestCompleted(requestID, ctx)
 
 	if waitErr != nil && !errors.Is(waitErr, app.ErrPollingTimeout) {
@@ -244,14 +231,22 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 	if err := app.SaveApplicationID(c.confFile, appID); err != nil {
 		return fmt.Errorf("failed to save ApplicationID to %s: %w", c.confFile, err)
 	}
-	fmt.Printf("ApplicationID=%d saved to %s\n", appID, c.confFile)
+	fmt.Fprintf(c.out, "ApplicationID=%d saved to %s\n", appID, c.confFile)
 
 	if waitErr != nil {
 		// Timeout path — ID is saved but confirmation was not received.
+		if withTrigger {
+			return fmt.Errorf("deploy confirmation timed out (ApplicationID %d saved to %s; trigger %s stays registered only if the deploy succeeds): %w",
+				appID, c.confFile, triggerAddr.Hex(), waitErr)
+		}
 		return fmt.Errorf("deploy confirmation timed out (ApplicationID %d saved to %s): %w", appID, c.confFile, waitErr)
 	}
 
-	fmt.Printf("Deploy app completed successfully. ApplicationID: %d\n", appID)
+	fmt.Fprintf(c.out, "Deploy app completed successfully. ApplicationID: %d\n", appID)
+	// The contract rolls the trigger back if the deploy fails, so report it only now.
+	if withTrigger {
+		fmt.Fprintf(c.out, "Trigger contract %s registered for ApplicationID %d\n", triggerAddr.Hex(), appID)
+	}
 	return nil
 }
 

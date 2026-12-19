@@ -1,20 +1,25 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/HorizenOfficial/vela-common-go/subgraph"
 	"github.com/HorizenOfficial/vela-nova/wallet/app"
 	cmdtestutil "github.com/HorizenOfficial/vela-nova/wallet/cmd/testutil"
+	"github.com/HorizenOfficial/vela/pkg/blockchain"
 	pestestutil "github.com/HorizenOfficial/vela/pkg/blockchain/testutil"
 	"github.com/HorizenOfficial/vela/pkg/common"
 	"github.com/HorizenOfficial/vela/pkg/crypto"
+	"github.com/ethereum/go-ethereum/accounts/abi/bind/v2"
 	ethCommon "github.com/ethereum/go-ethereum/common"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
@@ -33,16 +38,17 @@ type triggerDeployFixture struct {
 	subgraph *recordingSubgraph
 }
 
-// recordingSubgraph reports every deploy as completed and records the request
-// id the command waited on.
+// recordingSubgraph reports every deploy as completed with status (OK by
+// default) and records the request id the command waited on.
 type recordingSubgraph struct {
 	cmdtestutil.StubSubgraphClient
 	deployRequestID common.RequestIdType
+	status          common.RequestResultStatus
 }
 
 func (r *recordingSubgraph) GetDeployRequestCompletedByID(_ context.Context, id common.RequestIdType) (*subgraph.RequestCompleted, error) {
 	r.deployRequestID = id
-	return &subgraph.RequestCompleted{Status: common.RequestResultOK}, nil
+	return &subgraph.RequestCompleted{Status: r.status}, nil
 }
 
 func newTriggerDeployFixture(t *testing.T) *triggerDeployFixture {
@@ -80,10 +86,16 @@ func newTriggerDeployFixture(t *testing.T) *triggerDeployFixture {
 		BlockchainPollingTimeout:  5,
 	}
 
-	cmd := NewDeployAppCommand(cfg, nil, confFile)
-	sg := &recordingSubgraph{}
+	chainID, err := helper.Client().ChainID(context.Background())
+	require.NoError(t, err)
+	walletClient := blockchain.SetupNewBlockChainClientConnected(
+		helper.Client(), processor, helper.TeeSignerAddress,
+		bind.NewKeyedTransactor(key.PrivateKey, chainID),
+	)
+
+	cmd := NewDeployAppCommand(cfg, walletClient, confFile)
+	sg := &recordingSubgraph{status: common.RequestResultOK}
 	cmd.SubgraphClient = sg
-	cmd.TriggerBackend = helper.Client()
 	cobraCmd := cmd.Command()
 	require.NoError(t, cobraCmd.Flags().Set("wasm", wasmPath))
 	require.NoError(t, cobraCmd.Flags().Set("max-value-fee", "100 wei"))
@@ -99,8 +111,15 @@ func TestDeployAppCommand_WithTrigger_RegistersTrigger(t *testing.T) {
 	trigger := f.helper.DeployTestTrigger(false, false)
 	require.NoError(t, f.cobraCmd.Flags().Set("trigger", trigger.Hex()))
 
-	require.NoError(t, f.cmd.Exec(context.Background()))
+	out, err := execCapturingOutput(f.cmd)
+	require.NoError(t, err)
 	require.EqualValues(t, 1, f.uploads.Load())
+
+	// The trigger is reported as registered only once the deploy has completed.
+	completed := strings.Index(out, "Deploy app completed successfully")
+	registered := strings.Index(out, "Trigger contract "+trigger.Hex()+" registered")
+	require.NotEqual(t, -1, completed, out)
+	require.Greater(t, registered, completed, out)
 
 	savedCfg, err := app.LoadConfigFromFile(f.confFile)
 	require.NoError(t, err)
@@ -118,6 +137,28 @@ func TestDeployAppCommand_WithTrigger_RegistersTrigger(t *testing.T) {
 	require.Equal(t, "sha256:"+f.wasmSHA, payload["artifactId"])
 }
 
+// TestDeployAppCommand_WithTrigger_DeployFails_NotReportedRegistered: the
+// contract rolls the trigger back when the deploy fails, so the wallet must not
+// report it as registered.
+func TestDeployAppCommand_WithTrigger_DeployFails_NotReportedRegistered(t *testing.T) {
+	f := newTriggerDeployFixture(t)
+	f.subgraph.status = common.RequestResultFailed
+	trigger := f.helper.DeployTestTrigger(false, false)
+	require.NoError(t, f.cobraCmd.Flags().Set("trigger", trigger.Hex()))
+
+	out, err := execCapturingOutput(f.cmd)
+	require.ErrorContains(t, err, "deploy app failed")
+	require.NotContains(t, out, "registered")
+}
+
+// execCapturingOutput runs cmd.Exec and returns what it printed.
+func execCapturingOutput(cmd *DeployAppCommand) (string, error) {
+	var out bytes.Buffer
+	cmd.out = &out
+	err := cmd.Exec(context.Background())
+	return out.String(), err
+}
+
 // TestDeployAppCommand_WithTrigger_FailsForEOA: an address with no code must be
 // rejected client-side, before the WASM upload and before any transaction.
 func TestDeployAppCommand_WithTrigger_FailsForEOA(t *testing.T) {
@@ -129,7 +170,12 @@ func TestDeployAppCommand_WithTrigger_FailsForEOA(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "is not a contract")
 	require.EqualValues(t, 0, f.uploads.Load(), "wasm must not be uploaded when the trigger is invalid")
-	require.Zero(t, f.helper.GetTriggerAppId(eoa))
+
+	// The fresh wallet key never sent a transaction.
+	walletAddr := ethCommon.HexToAddress(f.cmd.Config.KeySecp.PublicKey().Address())
+	nonce, err := f.helper.Client().PendingNonceAt(context.Background(), walletAddr)
+	require.NoError(t, err)
+	require.Zero(t, nonce, "no transaction must be sent when the trigger is invalid")
 
 	savedCfg, err := app.LoadConfigFromFile(f.confFile)
 	require.NoError(t, err)
@@ -177,13 +223,10 @@ func TestDeployAppCommand_WithTrigger_InvalidAddress(t *testing.T) {
 	}
 }
 
-func TestDeployAppCommand_WithTrigger_ZeroProcessor(t *testing.T) {
+func TestDeployAppCommand_WithTrigger_InvalidProcessor(t *testing.T) {
 	key, err := crypto.GeneratePrivateKeySecp256k1()
 	require.NoError(t, err)
-	for name, processor := range map[string]*ethCommon.Address{
-		"blank": nil,
-		"zero":  {},
-	} {
+	for _, name := range []string{"nil", "blank", "zero"} {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -192,15 +235,21 @@ func TestDeployAppCommand_WithTrigger_ZeroProcessor(t *testing.T) {
 			}))
 			defer server.Close()
 
-			// Load the actual wallet.conf representation of a blank or zero address.
-			confFile := cmdtestutil.WriteTempConf(t, &app.Config{
-				KeySecp:                  key,
-				ProcessorEndpointAddress: processor,
-				AuthorityServiceURL:      server.URL,
-				RpcUrl:                   server.URL,
-			})
+			config := &app.Config{
+				KeySecp:             key,
+				AuthorityServiceURL: server.URL,
+				RpcUrl:              server.URL,
+			}
+			if name == "zero" {
+				config.ProcessorEndpointAddress = &ethCommon.Address{}
+			}
+			// Loading a blank ProcessorAddress also produces a non-nil zero address.
+			confFile := cmdtestutil.WriteTempConf(t, config)
 			cfg, err := app.LoadConfigFromFile(confFile)
 			require.NoError(t, err)
+			if name == "nil" {
+				cfg.ProcessorEndpointAddress = nil
+			}
 			cmd := NewDeployAppCommand(cfg, nil, confFile)
 			flags := cmd.Command().Flags()
 			require.NoError(t, flags.Set("wasm", writeTempWASM(t, []byte("dummy-wasm-module"))))
@@ -210,4 +259,62 @@ func TestDeployAppCommand_WithTrigger_ZeroProcessor(t *testing.T) {
 			require.Zero(t, calls.Load(), "invalid configuration must fail before RPC or upload")
 		})
 	}
+}
+
+// newMockTriggerDeploy wires a DeployAppCommand with --trigger to the mock chain
+// client and an artifact server that counts uploads.
+func newMockTriggerDeploy(t *testing.T, mockBC *deployAppTestBlockchainClient, trigger ethCommon.Address) (*DeployAppCommand, *atomic.Int32) {
+	t.Helper()
+	mockBC.expectTrigger = true
+	wasmBytes := []byte("dummy-wasm-module")
+	sha := shaHex(wasmBytes)
+
+	uploads := &atomic.Int32{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		uploads.Add(1)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"artifactId": "sha256:" + sha,
+			"wasmSha256": sha,
+		})
+	}))
+	t.Cleanup(server.Close)
+
+	cfg := &app.Config{
+		AuthorityServiceURL:       server.URL,
+		BlockchainPollingInterval: 1,
+		BlockchainPollingTimeout:  1,
+	}
+	cmd := NewDeployAppCommand(cfg, mockBC, cmdtestutil.WriteTempConf(t, &app.Config{}))
+	cmd.out = &bytes.Buffer{}
+	cobraCmd := cmd.Command()
+	require.NoError(t, cobraCmd.Flags().Set("wasm", writeTempWASM(t, wasmBytes)))
+	require.NoError(t, cobraCmd.Flags().Set("max-value-fee", "100 wei"))
+	require.NoError(t, cobraCmd.Flags().Set("trigger", trigger.Hex()))
+	return cmd, uploads
+}
+
+// TestDeployAppCommand_WithTrigger_CodeAtError: an RPC error while reading the
+// trigger's code fails the deploy before the upload.
+func TestDeployAppCommand_WithTrigger_CodeAtError(t *testing.T) {
+	trigger := ethCommon.HexToAddress("0x00000000000000000000000000000000000000aa")
+	rpcErr := errors.New("rpc unavailable")
+	cmd, uploads := newMockTriggerDeploy(t, &deployAppTestBlockchainClient{codeErr: rpcErr}, trigger)
+
+	err := cmd.Exec(context.Background())
+	require.ErrorIs(t, err, rpcErr)
+	require.ErrorContains(t, err, "--trigger: reading code at "+trigger.Hex())
+	require.EqualValues(t, 0, uploads.Load(), "wasm must not be uploaded when the trigger cannot be checked")
+}
+
+// TestDeployAppCommand_WithTrigger_Timeout_MentionsTrigger: on a confirmation
+// timeout the trigger's fate is unknown, so the error must say so.
+func TestDeployAppCommand_WithTrigger_Timeout_MentionsTrigger(t *testing.T) {
+	trigger := ethCommon.HexToAddress("0x00000000000000000000000000000000000000aa")
+	cmd, _ := newMockTriggerDeploy(t, &deployAppTestBlockchainClient{code: []byte{0x60}}, trigger)
+	cmd.SubgraphClient = cmdtestutil.StubSubgraphClient{} // never reports completion
+
+	err := cmd.Exec(context.Background())
+	require.ErrorIs(t, err, app.ErrPollingTimeout)
+	require.ErrorContains(t, err, "trigger "+trigger.Hex()+" stays registered only if the deploy succeeds")
+	require.NotContains(t, cmd.out.(*bytes.Buffer).String(), "registered")
 }
