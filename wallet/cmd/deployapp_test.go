@@ -643,6 +643,29 @@ func TestDeployAppCommand_NoAllowedTokens_OmitsConstructorParams(t *testing.T) {
 			"found: %v", payload["constructorParams"])
 }
 
+func TestDeployAppCommand_UnknownTokenBeforeFileReadOrChainInit(t *testing.T) {
+	tokens, err := app.LoadTokenRegistry(nil)
+	require.NoError(t, err)
+	cfg := &app.Config{AuthorityServiceURL: "http://127.0.0.1:0", Tokens: tokens}
+
+	// Neither a missing file nor missing RPC settings should hide the token error.
+	for name, path := range map[string]string{
+		"missing WASM": filepath.Join(t.TempDir(), "missing.wasm"),
+		"missing RPC":  writeTempWASM(t, []byte("wasm")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			cmd := NewDeployAppCommand(cfg, nil, "")
+			cmd.wasmPath = path
+			cmd.maxFeeValue = "100 wei"
+			cmd.allowedTokens = []string{"ETH", "UNKNOWN"}
+
+			err := cmd.Exec(context.Background())
+			require.ErrorContains(t, err, "--allowed-tokens")
+			require.ErrorContains(t, err, "UNKNOWN")
+		})
+	}
+}
+
 // TestDeployAppCommand_WithAllowedTokens_UnknownSymbol verifies that an
 // unresolved token symbol stops deployment before any WASM upload or submission.
 func TestDeployAppCommand_WithAllowedTokens_UnknownSymbol(t *testing.T) {

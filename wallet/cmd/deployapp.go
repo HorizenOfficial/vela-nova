@@ -88,6 +88,11 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 		return err
 	}
 
+	ctorParams, err := c.constructorParams()
+	if err != nil {
+		return err
+	}
+
 	wasmBytes, err := os.ReadFile(c.wasmPath)
 	if err != nil {
 		return fmt.Errorf("failed to read wasm file %q: %w", c.wasmPath, err)
@@ -99,41 +104,6 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 	localSHABytes := sha256.Sum256(wasmBytes)
 	localSHA := hex.EncodeToString(localSHABytes[:])
 	expectedArtifactID := "sha256:" + localSHA
-
-	// Resolve the entire token list before uploading the WASM artifact.
-	// The guest keys AllowedTokens by the exact hex string; the runtime looks up using
-	// types.Address.Hex() which produces lowercase hex, so we normalize to match.
-	var ctorParams velacommon.ConstructorParams
-	if c.deployPayload != "" {
-		// Passed through verbatim: the guest is responsible for interpreting it.
-		ctorParams = velacommon.ConstructorParams(c.deployPayload)
-	} else if len(c.allowedTokens) > 0 {
-		resolved := make([]string, 0, len(c.allowedTokens))
-		seen := make(map[string]bool)
-		for _, tok := range c.allowedTokens {
-			info, err := c.Config.Tokens.ResolveToken(tok)
-			if err != nil {
-				return fmt.Errorf("--allowed-tokens: %w", err)
-			}
-			if info.Address == ETH_TOKEN {
-				// ETH is always allowed by the guest — don't include it explicitly
-				continue
-			}
-			addrHex := strings.ToLower(info.Address.Hex())
-			if seen[addrHex] {
-				continue
-			}
-			seen[addrHex] = true
-			resolved = append(resolved, addrHex)
-		}
-		if len(resolved) > 0 {
-			params := runtimeapp.DeployParams{AllowedTokens: resolved}
-			ctorParams, err = json.Marshal(params)
-			if err != nil {
-				return fmt.Errorf("failed to marshal constructor params: %w", err)
-			}
-		}
-	}
 
 	uploadResp, err := uploadWASM(ctx, serviceURL, wasmBytes)
 	if err != nil {
@@ -260,4 +230,36 @@ func (c *DeployAppCommand) resolveArtifactServiceURL() (string, error) {
 	}
 
 	return "", fmt.Errorf("authority service URL is required: set AuthorityServiceURL in wallet.conf")
+}
+
+func (c *DeployAppCommand) constructorParams() (velacommon.ConstructorParams, error) {
+	if c.deployPayload != "" {
+		return velacommon.ConstructorParams(c.deployPayload), nil
+	}
+
+	// Match the lowercase keys used by the guest and omit native ETH.
+	var resolved []string
+	seen := make(map[string]bool)
+	for _, token := range c.allowedTokens {
+		info, err := c.Config.Tokens.ResolveToken(token)
+		if err != nil {
+			return nil, fmt.Errorf("--allowed-tokens: %w", err)
+		}
+		if info.Address == ETH_TOKEN {
+			continue
+		}
+		addr := strings.ToLower(info.Address.Hex())
+		if !seen[addr] {
+			seen[addr] = true
+			resolved = append(resolved, addr)
+		}
+	}
+	if len(resolved) == 0 {
+		return nil, nil
+	}
+	params, err := json.Marshal(runtimeapp.DeployParams{AllowedTokens: resolved})
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal constructor params: %w", err)
+	}
+	return params, nil
 }
