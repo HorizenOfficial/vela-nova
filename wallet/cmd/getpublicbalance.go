@@ -139,14 +139,9 @@ func (c *GetPublicBalanceCommand) resolveClient(ctx context.Context) (BalanceCli
 func (c *GetPublicBalanceCommand) Command() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "getpublicbalance",
+		Args:  rejectPositionalTokenArgs,
 		Short: `display public balance of this wallet`,
 		Long:  `display public balance of this wallet (ETH or ERC-20 token)`,
-		Args: func(_ *cobra.Command, args []string) error {
-			if len(args) != 0 {
-				return fmt.Errorf("getpublicbalance accepts no positional arguments. Use --token or -k to select a token")
-			}
-			return nil
-		},
 
 		Run: func(cmd *cobra.Command, args []string) {
 			if err := c.Exec(resolveContext(cmd)); err != nil {

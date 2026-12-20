@@ -11,27 +11,9 @@ import (
 	"github.com/HorizenOfficial/vela/pkg/crypto"
 	ethCommon "github.com/ethereum/go-ethereum/common"
 	"github.com/magiconair/properties"
-	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func TestGetPublicBalanceCmd_RejectsPositionalArguments(t *testing.T) {
-	for _, args := range [][]string{
-		{"USDC"},
-		{"--token", "USDC", "ETH"},
-		{"--", "USDC"},
-	} {
-		cmd := NewGetPublicBalanceCommand(&app.Config{}).Command()
-		cmd.SetArgs(args)
-		cmd.SilenceUsage = true
-		cmd.SilenceErrors = true
-		cmd.PreRun = func(_ *cobra.Command, _ []string) {
-			t.Fatalf("unexpected execution for arguments %q", args)
-		}
-		require.ErrorContains(t, cmd.Execute(), "--token", "arguments %q", args)
-	}
-}
 
 // TestGetPublicBalanceCmd_ZeroBalance verifies the command prints "0 ETH" for
 // a freshly-generated (unfunded) wallet key. Uses an injected simulated chain

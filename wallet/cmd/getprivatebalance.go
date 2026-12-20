@@ -181,6 +181,7 @@ func (c *GetPrivateBalanceCommand) Exec(ctx context.Context) (*big.Int, *app.Tok
 func (c *GetPrivateBalanceCommand) Command() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "getprivatebalance",
+		Args:  rejectPositionalTokenArgs,
 		Short: `get private balance associated to the wallet address`,
 		Long:  `get private balance associated to the wallet address`,
 		Run: func(cmd *cobra.Command, args []string) {
