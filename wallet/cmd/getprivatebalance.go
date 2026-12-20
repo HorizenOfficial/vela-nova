@@ -63,7 +63,12 @@ func findTokenBalance(
 		}
 		// Count balance events for all tokens, preserving the configured depth.
 		scanned++
-		if addr, ok := event["tokenAddress"].(string); !ok || strings.EqualFold(addr, tokenHex) {
+		rawAddr, present := event["tokenAddress"]
+		if !present {
+			// Only legacy ETH events omit the address. An explicit null is invalid.
+			rawAddr = ETH_TOKEN.Hex()
+		}
+		if addr, ok := rawAddr.(string); ok && strings.EqualFold(addr, tokenHex) {
 			if value, ok := event["balance"].(string); ok {
 				balance = value
 				return false

@@ -202,7 +202,7 @@ func makeUSDCRegistry(t *testing.T) *app.TokenRegistry {
 
 // privateBalanceCase bundles the inputs needed to drive a getprivatebalance
 // invocation: the JSON event payloads to seed into the mock subgraph (in
-// chronological order) and the value of the --token flag ("" = default ETH).
+// newest-first order) and the value of the --token flag ("" = default ETH).
 type privateBalanceCase struct {
 	events []string
 	token  string
@@ -227,10 +227,11 @@ func (c privateBalanceCase) run(t *testing.T, tokens *app.TokenRegistry) string 
 	subtypesList := EventSubTypesFromSeed(seed, DefaultSubtypeN)
 
 	var sgEvents []subgraph.UserEvent
-	for _, payload := range c.events {
+	for i, payload := range c.events {
 		enc, err := crypto.Encrypt(teeKey, userKey.PublicKey(), []byte(payload))
 		require.NoError(t, err)
 		sgEvents = append(sgEvents, subgraph.UserEvent{
+			BlockNumber:   uint64(len(c.events) - i),
 			ApplicationID: testAppID,
 			EncryptedData: enc,
 			EventSubType:  subtypesList[0],
@@ -312,6 +313,31 @@ func TestGetPrivateBalance_USDC_FilteredFromMixedStream(t *testing.T) {
 	// Sanity: the ETH balance (12345 raw / 6 decimals = 0.012345 USDC) must NOT
 	// have leaked through as if it were a USDC value.
 	assert.NotContains(t, out, "0.012345")
+}
+
+func TestGetPrivateBalance_MissingOrInvalidTokenAddress(t *testing.T) {
+	const legacy = `{"balance":"0x3039"}`
+	const usdc = `{"tokenAddress":"` + testUSDCAddrHex + `","balance":"0x5f5e100"}`
+	const nullAddress = `{"tokenAddress":null,"balance":"0x3039"}`
+	const numericAddress = `{"tokenAddress":0,"balance":"0x3039"}`
+
+	for _, tc := range []struct {
+		name   string
+		token  string
+		events []string
+		want   string
+	}{
+		{"legacy_eth", "ETH", []string{legacy}, "0.000000000000012345 ETH"},
+		{"legacy_is_not_usdc", "USDC", []string{legacy}, "No USDC balance found"},
+		{"older_usdc", "USDC", []string{legacy, nullAddress, numericAddress, usdc}, "100 USDC"},
+		{"invalid_is_not_eth", "ETH", []string{nullAddress, numericAddress}, "No ETH balance found"},
+		{"invalid_is_not_usdc", "USDC", []string{nullAddress, numericAddress}, "No USDC balance found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := privateBalanceCase{events: tc.events, token: tc.token}.run(t, makeUSDCRegistry(t))
+			assert.Contains(t, out, tc.want)
+		})
+	}
 }
 
 func TestFindTokenBalanceScanDepth(t *testing.T) {
