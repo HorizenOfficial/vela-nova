@@ -9,6 +9,7 @@ import (
 	"github.com/HorizenOfficial/vela-nova/wallet/app"
 	"github.com/HorizenOfficial/vela/pkg/crypto"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestGetAddressCmd(t *testing.T) {
@@ -24,11 +25,13 @@ func TestGetAddressCmd(t *testing.T) {
 	cmd := NewGetAddressCommand(&app.Config{
 		KeySecp: key,
 	}).Command()
-	cmd.Run(cmd, nil)
+	cmd.SetArgs([]string{})
+	runErr := cmd.Execute()
 
 	// Restore stdout
 	w.Close()
 	os.Stdout = old
+	require.NoError(t, runErr)
 
 	var buf bytes.Buffer
 	io.Copy(&buf, r)

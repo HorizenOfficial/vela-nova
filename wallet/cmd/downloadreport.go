@@ -35,11 +35,7 @@ func (c *DownloadReportCommand) Command() *cobra.Command {
 		Use:   "downloadreport",
 		Short: "download a deanonymization report from the authority service",
 		Long:  "download a deanonymization report from the authority service, optionally decrypting it after download",
-		Run: func(cmd *cobra.Command, args []string) {
-			if err := c.Exec(resolveContext(cmd)); err != nil {
-				fmt.Printf("Error: %v\n", err)
-			}
-		},
+		RunE:  runWalletCommand(c.Exec),
 	}
 
 	cmd.Flags().StringVar(&c.reportID, "report-id", "", "Report ID to download (hex)")

@@ -5,17 +5,26 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 
-	"github.com/HorizenOfficial/vela/pkg/common"
-	commontestutil "github.com/HorizenOfficial/vela/pkg/common/testutil"
 	"github.com/HorizenOfficial/vela-nova/wallet/app"
 	"github.com/HorizenOfficial/vela-nova/wallet/cmd/testutil"
+	"github.com/HorizenOfficial/vela/pkg/blockchain"
+	"github.com/HorizenOfficial/vela/pkg/common"
+	commontestutil "github.com/HorizenOfficial/vela/pkg/common/testutil"
 	"github.com/HorizenOfficial/vela/pkg/crypto"
-	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/assert"
-
+	"github.com/stretchr/testify/require"
 )
+
+func TestDecryptReportMissingKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "report.json")
+	require.NoError(t, os.WriteFile(path, []byte("{}"), 0600))
+	cmd := NewDecryptReportCommand(&app.Config{}, blockchain.NewMockClient()).Command()
+	require.NoError(t, cmd.Flags().Set("path", path))
+	require.ErrorContains(t, cmd.RunE(cmd, nil), "P521 key not configured")
+}
 
 func TestDecryptReport(t *testing.T) {
 	// create keys
@@ -28,9 +37,9 @@ func TestDecryptReport(t *testing.T) {
 	//create json object to encrypt
 	RequestID := commontestutil.GenerateRandomRequestID()
 	payload, err := json.Marshal(
-		common.DecryptedReport {
-			ApplicationID:  common.NewApplicationId(1),
-			RequestID: RequestID,
+		common.DecryptedReport{
+			ApplicationID:   common.NewApplicationId(1),
+			RequestID:       RequestID,
 			ReportDataBytes: []byte(reportFinalJson),
 		},
 	)
@@ -46,9 +55,9 @@ func TestDecryptReport(t *testing.T) {
 	defer os.Remove(filePath)
 
 	jsonData, err := json.Marshal(
-		common.DeanonymizationReport {
-			ApplicationID:  common.NewApplicationId(1),
-			ReportID:       RequestID,
+		common.DeanonymizationReport{
+			ApplicationID:   common.NewApplicationId(1),
+			ReportID:        RequestID,
 			EncryptedReport: encrypted,
 		},
 	)
@@ -77,15 +86,16 @@ func TestDecryptReport(t *testing.T) {
 	testutil.WriteTempConf(t, cfg)
 	cmd := NewDecryptReportCommand(cfg, client).Command()
 	cmd.Flags().Set("path", filePath)
-	cmd.Run(cmd, nil)
+	runErr := cmd.RunE(cmd, nil)
 
 	// Restore stdout
 	w.Close()
 	os.Stdout = old
+	require.NoError(t, runErr)
 
 	var buf bytes.Buffer
 	io.Copy(&buf, r)
 	output := buf.String()
-	
+
 	assert.Contains(t, output, reportFinalJson)
 }

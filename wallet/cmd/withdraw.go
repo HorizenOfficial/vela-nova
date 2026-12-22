@@ -103,11 +103,7 @@ func (c *WithdrawCommand) Command() *cobra.Command {
 		Use:   "withdraw",
 		Short: `withdraw funds from the Vela system`,
 		Long:  `withdraw funds from the Vela system and send them to a receiver address`,
-		Run: func(cmd *cobra.Command, args []string) {
-			if err := c.Exec(resolveContext(cmd)); err != nil {
-				fmt.Printf("Error: %v\n", err)
-			}
-		},
+		RunE:  runWalletCommand(c.Exec),
 	}
 	cmd.Flags().StringVarP(&c.value, "amount", "a", "", "The amount to withdraw (e.g., '1.5 ETH', '100' for ERC-20)")
 	cmd.Flags().StringVarP(&c.receiver, "to", "", "", "The address that will receive the withdrawal amount")

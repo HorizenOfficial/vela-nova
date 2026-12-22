@@ -75,11 +75,7 @@ func (c *DepositCommand) Command() *cobra.Command {
 		Use:   "deposit",
 		Short: `deposit funds into the Vela system`,
 		Long:  `deposit funds into the Vela system`,
-		Run: func(cmd *cobra.Command, args []string) {
-			if err := c.Exec(resolveContext(cmd)); err != nil {
-				fmt.Printf("Error: %v\n", err)
-			}
-		},
+		RunE:  runWalletCommand(c.Exec),
 	}
 	cmd.Flags().StringVarP(&c.depositAmount, "amount", "a", "", "The amount to deposit (e.g., '1.5 ETH', '100' for ERC-20)")
 	cmd.Flags().StringVarP(&c.maxFeeValue, "max-value-fee", "f", "100 wei", "Maximum fee value reserved for this request (always ETH)")

@@ -47,11 +47,7 @@ func (c *DeployAppCommand) Command() *cobra.Command {
 		Use:   "deployapp",
 		Short: `Uploads a wasm artifact and triggers app deployment`,
 		Long:  `Uploads a wasm artifact to the authority service and submits a deploy request with an artifact descriptor payload.`,
-		Run: func(cmd *cobra.Command, args []string) {
-			if err := c.Exec(context.Background()); err != nil {
-				fmt.Fprintf(c.out, "Error: %v\n", err)
-			}
-		},
+		RunE:  runWalletCommand(c.Exec),
 	}
 	cmd.Flags().StringVarP(&c.maxFeeValue, "max-value-fee", "f", "100 wei", "Maximum fee value reserved for this request (e.g., 0.1 ETH)")
 	cmd.Flags().StringVar(&c.wasmPath, "wasm", "", "Path to wasm module file to upload and deploy")

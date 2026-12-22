@@ -142,11 +142,7 @@ func (c *GetPublicBalanceCommand) Command() *cobra.Command {
 		Short: `display public balance of this wallet`,
 		Long:  `display public balance of this wallet (ETH or ERC-20 token)`,
 
-		Run: func(cmd *cobra.Command, args []string) {
-			if err := c.Exec(resolveContext(cmd)); err != nil {
-				fmt.Printf("Error: %v\n", err)
-			}
-		},
+		RunE: runWalletCommand(c.Exec),
 	}
 	cmd.Flags().StringVarP(&c.token, "token", "k", "", "Token symbol or address (default: ETH)")
 	return cmd
