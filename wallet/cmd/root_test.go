@@ -40,6 +40,7 @@ func TestWalletCommandExitStatus(t *testing.T) {
 		{[]string{"decryptreport", "--path", "invalid.json"}, "error parsing report from file invalid.json"},
 		{[]string{"getaddress"}, "Secp256k1 key not found"},
 		{[]string{"getpublicbalance"}, "Secp256k1 key not found"},
+		{[]string{"getprivatebalance"}, "ApplicationID is not configured"},
 		{[]string{"getpendingpayments"}, "Secp256k1 key not found"},
 		{[]string{"claimpendingpayments"}, "Secp256k1 key not found"},
 	} {
@@ -55,7 +56,8 @@ func TestWalletCommandExitStatus(t *testing.T) {
 			require.ErrorAs(t, err, &exitErr)
 			require.Equal(t, 1, exitErr.ExitCode())
 			require.Empty(t, stdout)
-			require.Contains(t, stderr.String(), "Error: "+tt.want)
+			// A timestamped log.Fatal line also contains "Error: ", but Cobra starts with it.
+			require.True(t, bytes.HasPrefix(stderr.Bytes(), []byte("Error: "+tt.want)), "unexpected stderr: %q", stderr.String())
 			require.Equal(t, 1, bytes.Count(stderr.Bytes(), []byte("\n")))
 		})
 	}

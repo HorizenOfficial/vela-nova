@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"math/big"
 	"strings"
 
@@ -183,18 +182,19 @@ func (c *GetPrivateBalanceCommand) Command() *cobra.Command {
 		Use:   "getprivatebalance",
 		Short: `get private balance associated to the wallet address`,
 		Long:  `get private balance associated to the wallet address`,
-		Run: func(cmd *cobra.Command, args []string) {
-			balance, tokenInfo, scanDepth, err := c.Exec(resolveContext(cmd))
+		RunE: runWalletCommand(func(ctx context.Context) error {
+			balance, tokenInfo, scanDepth, err := c.Exec(ctx)
 			if err != nil {
-				log.Fatalf("Error: %v", err)
+				return err
 			}
 			if balance == nil {
 				fmt.Printf("No %s balance found in the last %d events.\n", tokenInfo.Symbol, scanDepth)
 				fmt.Println("For an authoritative balance, use: requestreport --report-type balances")
-				return
+				return nil
 			}
 			fmt.Println(c.Config.Tokens.FormatAmount(balance, tokenInfo))
-		},
+			return nil
+		}),
 	}
 	cmd.Flags().StringVarP(&c.token, "token", "k", "", "Token symbol or address (default: ETH)")
 	return cmd

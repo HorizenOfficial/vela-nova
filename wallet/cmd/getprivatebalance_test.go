@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/HorizenOfficial/vela-common-go/subgraph"
 	"github.com/HorizenOfficial/vela-nova/wallet/app"
 	"github.com/HorizenOfficial/vela-nova/wallet/cmd/testutil"
 	"github.com/HorizenOfficial/vela/pkg/blockchain"
 	"github.com/HorizenOfficial/vela/pkg/common"
 	cryptotypes "github.com/HorizenOfficial/vela/pkg/common/crypto"
 	"github.com/HorizenOfficial/vela/pkg/crypto"
-	"github.com/HorizenOfficial/vela-common-go/subgraph"
 	"github.com/magiconair/properties"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -73,11 +73,12 @@ func TestGetPrivateBalance_HexEncodedBalance(t *testing.T) {
 	getPrivateBalanceCmd := NewGetPrivateBalanceCommand(cfg, client)
 	getPrivateBalanceCmd.SubgraphClient = sgClient
 	cmd := getPrivateBalanceCmd.Command()
-	cmd.Run(cmd, nil)
+	runErr := cmd.RunE(cmd, nil)
 
 	// Restore stdout
 	w.Close()
 	os.Stdout = old
+	require.NoError(t, runErr)
 
 	var buf bytes.Buffer
 	io.Copy(&buf, r)
@@ -86,9 +87,7 @@ func TestGetPrivateBalance_HexEncodedBalance(t *testing.T) {
 	assert.Contains(t, output, "0.000000000000012345")
 }
 
-func TestGetPrivateBalance_NoEventsReturnsZero(t *testing.T) {
-	// This test verifies that when no events are found, the default zero balance
-	// is returned and properly unmarshaled. 
+func TestGetPrivateBalance_NoEventsReportsNoBalance(t *testing.T) {
 	// Redirect stdout
 	old := os.Stdout
 	r, w, _ := os.Pipe()
@@ -116,11 +115,12 @@ func TestGetPrivateBalance_NoEventsReturnsZero(t *testing.T) {
 	getPrivateBalanceCmd := NewGetPrivateBalanceCommand(cfg, client)
 	getPrivateBalanceCmd.SubgraphClient = sgClient
 	cmd := getPrivateBalanceCmd.Command()
-	cmd.Run(cmd, nil)
+	runErr := cmd.RunE(cmd, nil)
 
 	// Restore stdout
 	w.Close()
 	os.Stdout = old
+	require.NoError(t, runErr)
 
 	var buf bytes.Buffer
 	io.Copy(&buf, r)
@@ -130,7 +130,7 @@ func TestGetPrivateBalance_NoEventsReturnsZero(t *testing.T) {
 }
 
 func TestGetPrivateBalance_InvalidEventFilteredOut(t *testing.T) {
-	// When an event doesn't pass the filter (no Balance key), we fall back to zero
+	// An event without a balance is treated like an empty history.
 	// Redirect stdout
 	old := os.Stdout
 	r, w, _ := os.Pipe()
@@ -166,11 +166,12 @@ func TestGetPrivateBalance_InvalidEventFilteredOut(t *testing.T) {
 	getPrivateBalanceCmd := NewGetPrivateBalanceCommand(cfg, client)
 	getPrivateBalanceCmd.SubgraphClient = sgClient
 	cmd := getPrivateBalanceCmd.Command()
-	cmd.Run(cmd, nil)
+	runErr := cmd.RunE(cmd, nil)
 
 	// Restore stdout
 	w.Close()
 	os.Stdout = old
+	require.NoError(t, runErr)
 
 	var buf bytes.Buffer
 	io.Copy(&buf, r)
@@ -264,10 +265,11 @@ func (c privateBalanceCase) run(t *testing.T, tokens *app.TokenRegistry) string 
 	if c.token != "" {
 		require.NoError(t, cobraCmd.Flags().Set("token", c.token))
 	}
-	cobraCmd.Run(cobraCmd, nil)
+	runErr := cobraCmd.RunE(cobraCmd, nil)
 
 	w.Close()
 	os.Stdout = old
+	require.NoError(t, runErr)
 
 	var buf bytes.Buffer
 	io.Copy(&buf, r)
