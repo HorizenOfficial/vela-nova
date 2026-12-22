@@ -54,6 +54,10 @@ func (c *WithdrawCommand) Exec(ctx context.Context) error {
 		return fmt.Errorf("invalid receiver address: %w", err)
 	}
 
+	if err := c.RequireSubgraph(); err != nil {
+		return err
+	}
+
 	if err := c.InitChainClient(ctx); err != nil {
 		return fmt.Errorf("connecting to rpc node: %w", err)
 	}

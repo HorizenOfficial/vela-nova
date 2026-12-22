@@ -340,6 +340,15 @@ func (c *ChainCommand) RequireApplicationID() error {
 	return nil
 }
 
+// RequireSubgraph checks that a command can wait for confirmation before
+// it submits a request. Callers may inject a client without a configured URL.
+func (c *ChainCommand) RequireSubgraph() error {
+	if c.SubgraphClient == nil {
+		return fmt.Errorf("SubgraphURL is not configured: set it in wallet.conf to track request confirmation")
+	}
+	return nil
+}
+
 func (c *ChainCommand) CloseClient() error {
 	if c.BlockchainClient == nil {
 		return fmt.Errorf("client not initialized")
