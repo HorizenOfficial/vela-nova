@@ -91,4 +91,30 @@ func TestRequestReportCmd(t *testing.T) {
 		require.ErrorContains(t, cmd.Execute(), "Deanonymization request failed: internal error (code 2)")
 	})
 
+	t.Run("Timeout preserves the submitted report ID", func(t *testing.T) {
+		cfg := &app.Config{
+			KeySecp:                   Key1,
+			KeyP521:                   key2,
+			ApplicationID:             appID,
+			BlockchainPollingInterval: 1,
+			BlockchainPollingTimeout:  1,
+		}
+		reportCmd := NewRequestReportCommand(cfg, testutil.SetupNewBlockChainClient(testHelper))
+		reportCmd.SubgraphClient = testutil.SubgraphClientEmpty()
+		cmd := reportCmd.Command()
+		cmd.SetArgs([]string{})
+		var stderr bytes.Buffer
+		cmd.SetErr(&stderr)
+
+		// Leave the request pending. The user needs its ID even without confirmation.
+		require.ErrorIs(t, cmd.Execute(), app.ErrPollingTimeout)
+		client := testutil.SetupNewBlockChainClient(testHelper)
+		defer client.Close()
+		_, pending, _, err := client.GetPendingRequestsWithStateRoot(t.Context(), 1)
+		require.NoError(t, err)
+		require.Len(t, pending, 1)
+		reportID := fmt.Sprintf("%d_%s", appID, pending[0].RequestID)
+		require.Contains(t, stderr.String(), reportID)
+		require.NotContains(t, stderr.String(), "request failed")
+	})
 }

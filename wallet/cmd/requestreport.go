@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/big"
 
@@ -79,6 +80,9 @@ func (c *RequestReportCommand) Exec(ctx context.Context) (common.RequestIdType, 
 
 	fmt.Println("Waiting for confirmation from Vela")
 	if err := c.WaitForRequestCompleted(requestID, ctx); err != nil {
+		if errors.Is(err, app.ErrPollingTimeout) {
+			return requestID, fmt.Errorf("report request submitted but not confirmed: %w. Report id: %d_%s", err, c.Config.ApplicationID, requestID)
+		}
 		return requestID, fmt.Errorf("Deanonymization request failed: %w", err)
 	}
 	fmt.Printf("Deanonymization request completed successfully. Report id: %d_%s\n", c.Config.ApplicationID, requestID)
