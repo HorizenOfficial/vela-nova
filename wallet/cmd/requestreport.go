@@ -60,8 +60,19 @@ func (c *RequestReportCommand) Exec(ctx context.Context) (common.RequestIdType, 
 		}
 		deanonInstruction.Address = addr
 	}
-	if c.reportType == "tx_history" && deanonInstruction.Address.IsZero() {
-		return common.RequestIdType{}, fmt.Errorf("tx_history report requires a non-zero address")
+	if c.reportType == "tx_history" {
+		if deanonInstruction.Address.IsZero() {
+			return common.RequestIdType{}, fmt.Errorf("tx_history report requires a non-zero address")
+		}
+		if c.fromTimestamp < 0 {
+			return common.RequestIdType{}, fmt.Errorf("--from-timestamp must be non-negative")
+		}
+		if c.toTimestamp < 0 {
+			return common.RequestIdType{}, fmt.Errorf("--to-timestamp must be non-negative")
+		}
+		if c.toTimestamp > 0 && c.fromTimestamp > c.toTimestamp {
+			return common.RequestIdType{}, fmt.Errorf("--from-timestamp must not exceed --to-timestamp")
+		}
 	}
 
 	if err := c.InitChainClient(ctx); err != nil {
@@ -102,7 +113,7 @@ func (c *RequestReportCommand) Command() *cobra.Command {
 	cmd.Flags().StringVarP(&c.maxFeeValue, "max-value-fee", "f", "100 wei", "Maximum fee value reserved for this request (e.g., 0.1 ETH)")
 	cmd.Flags().StringVar(&c.reportType, "report-type", "", "Report type: 'balances' (default) or 'tx_history'")
 	cmd.Flags().StringVar(&c.address, "address", "", "Address to query (required for tx_history)")
-	cmd.Flags().Int64Var(&c.fromTimestamp, "from-timestamp", 0, "Filter tx_history from this Unix timestamp (inclusive)")
-	cmd.Flags().Int64Var(&c.toTimestamp, "to-timestamp", 0, "Filter tx_history up to this Unix timestamp (inclusive)")
+	cmd.Flags().Int64Var(&c.fromTimestamp, "from-timestamp", 0, "Filter tx_history from this Unix timestamp (inclusive, 0 for no lower bound)")
+	cmd.Flags().Int64Var(&c.toTimestamp, "to-timestamp", 0, "Filter tx_history up to this Unix timestamp (inclusive, 0 for no upper bound)")
 	return cmd
 }
