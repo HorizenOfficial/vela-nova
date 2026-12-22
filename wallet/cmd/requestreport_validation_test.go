@@ -23,6 +23,8 @@ func TestRequestReportValidationBeforeRPC(t *testing.T) {
 		{"valid history", "tx_history", validAddress, rpcError},
 		{"balances", "balances", "", rpcError},
 		{"default", "", "", rpcError},
+		{"default with address", "", validAddress, "require --report-type tx_history"},
+		{"balances with address", "balances", validAddress, "require --report-type tx_history"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Omit RPC settings so only valid inputs reach client initialization.
@@ -63,6 +65,32 @@ func TestRequestReportHistoryTimeBounds(t *testing.T) {
 			require.NoError(t, flags.Set("to-timestamp", tc.to))
 			_, err := c.Exec(t.Context())
 			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+func TestRequestReportRejectsAmbiguousArguments(t *testing.T) {
+	const address = "0x0000000000000000000000000000000000000001"
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"positional type", []string{"tx_history", "--address", address}, "--report-type"},
+		{"extra argument", []string{"--report-type", "tx_history", "--address", address, "extra"}, "positional"},
+		{"default with address", []string{"--address", address}, "--address requires --report-type tx_history"},
+		{"balances with address", []string{"--report-type", "balances", "--address", address}, "--address requires --report-type tx_history"},
+		{"default with start", []string{"--from-timestamp", "123"}, "--from-timestamp requires --report-type tx_history"},
+		{"balances with end", []string{"--report-type", "balances", "--to-timestamp", "456"}, "--to-timestamp requires --report-type tx_history"},
+		{"explicit zero", []string{"--to-timestamp=0"}, "--to-timestamp requires --report-type tx_history"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &app.Config{ApplicationID: common.NewApplicationId(42)}
+			cmd := NewRequestReportCommand(cfg, nil).Command()
+			cmd.SilenceUsage = true
+			cmd.SilenceErrors = true
+			cmd.SetArgs(tc.args)
+			require.ErrorContains(t, cmd.Execute(), tc.want)
 		})
 	}
 }

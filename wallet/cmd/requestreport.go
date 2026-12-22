@@ -44,6 +44,10 @@ func (c *RequestReportCommand) Exec(ctx context.Context) (common.RequestIdType, 
 	if c.reportType != "" && c.reportType != "balances" && c.reportType != "tx_history" {
 		return common.RequestIdType{}, fmt.Errorf("unsupported report type %q (must be 'balances' or 'tx_history')", c.reportType)
 	}
+	// Exec is also used directly by callers that bypass Cobra.
+	if c.reportType != "tx_history" && (c.address != "" || c.fromTimestamp != 0 || c.toTimestamp != 0) {
+		return common.RequestIdType{}, fmt.Errorf("address and timestamp filters require --report-type tx_history")
+	}
 	if c.reportType == "tx_history" && c.address == "" {
 		return common.RequestIdType{}, fmt.Errorf("--address is required for tx_history report type")
 	}
@@ -101,7 +105,21 @@ func (c *RequestReportCommand) Exec(ctx context.Context) (common.RequestIdType, 
 
 func (c *RequestReportCommand) Command() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "requestreport",
+		Use: "requestreport",
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) != 0 {
+				return fmt.Errorf("requestreport takes no positional arguments. Use --report-type balances or --report-type tx_history")
+			}
+			// A balances report covers all accounts even if a filter is supplied.
+			if c.reportType == "" || c.reportType == "balances" {
+				for _, name := range []string{"address", "from-timestamp", "to-timestamp"} {
+					if cmd.Flags().Changed(name) {
+						return fmt.Errorf("--%s requires --report-type tx_history", name)
+					}
+				}
+			}
+			return nil
+		},
 		Short: `requests a deanonymization report of the Nova app`,
 		Long:  `requests a deanonymization report of the Nova app. Use --report-type to select 'balances' (default) or 'tx_history'.`,
 		Run: func(cmd *cobra.Command, args []string) {
@@ -111,8 +129,8 @@ func (c *RequestReportCommand) Command() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVarP(&c.maxFeeValue, "max-value-fee", "f", "100 wei", "Maximum fee value reserved for this request (e.g., 0.1 ETH)")
-	cmd.Flags().StringVar(&c.reportType, "report-type", "", "Report type: 'balances' (default) or 'tx_history'")
-	cmd.Flags().StringVar(&c.address, "address", "", "Address to query (required for tx_history)")
+	cmd.Flags().StringVar(&c.reportType, "report-type", "", "Report type: 'balances' (all accounts, default) or 'tx_history' (one address)")
+	cmd.Flags().StringVar(&c.address, "address", "", "Address to query (required for tx_history only)")
 	cmd.Flags().Int64Var(&c.fromTimestamp, "from-timestamp", 0, "Filter tx_history from this Unix timestamp (inclusive, 0 for no lower bound)")
 	cmd.Flags().Int64Var(&c.toTimestamp, "to-timestamp", 0, "Filter tx_history up to this Unix timestamp (inclusive, 0 for no upper bound)")
 	return cmd
