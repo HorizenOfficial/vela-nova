@@ -42,7 +42,7 @@ func (c *DownloadReportCommand) Command() *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&c.reportID, "report-id", "", "Report ID to download (hex)")
+	cmd.Flags().StringVar(&c.reportID, "report-id", "", "Report ID to download (hex or <applicationID>_<hex>)")
 	cmd.Flags().StringVar(&c.destPath, "dest", "", "Destination file path (defaults to ./<reportId>)")
 	cmd.Flags().BoolVar(&c.decrypt, "decrypt", true, "If true, decrypts the report and stores only the decrypted version")
 
@@ -57,6 +57,10 @@ func (c *DownloadReportCommand) Exec(ctx context.Context) error {
 	}
 	if c.reportID == "" {
 		return fmt.Errorf("report id is required")
+	}
+	reportID, err := app.ParseReportID(c.reportID, c.Config.ApplicationID)
+	if err != nil {
+		return err
 	}
 	if c.Config.AuthorityServiceURL == "" {
 		return fmt.Errorf("AuthorityServiceURL is not configured")
@@ -105,7 +109,7 @@ func (c *DownloadReportCommand) Exec(ctx context.Context) error {
 		return err
 	}
 
-	report, err := authClient.FetchReport(ctx, c.reportID, nonceResp)
+	report, err := authClient.FetchReportByID(ctx, reportID, nonceResp)
 	if err != nil {
 		return err
 	}
