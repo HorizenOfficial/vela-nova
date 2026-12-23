@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/HorizenOfficial/vela-nova/payment-app/testhelpers"
+	walletapp "github.com/HorizenOfficial/vela-nova/wallet/app"
+	"github.com/HorizenOfficial/vela-nova/wallet/cmd"
 	walletTestutil "github.com/HorizenOfficial/vela-nova/wallet/testutil"
 	"github.com/HorizenOfficial/vela/pkg/testutil/fullstack"
 	"github.com/stretchr/testify/require"
@@ -130,6 +132,40 @@ func TestDeanonymize_RealRoundTrip(t *testing.T) {
 	require.Contains(t, strings.ToLower(string(got.ReportData)),
 		strings.ToLower(driverUser.UserAddress().Hex()),
 		"balances report should mention the depositing user; raw=%s", string(got.ReportData))
+
+	t.Run("Encrypted file matches the automatically decrypted report", func(t *testing.T) {
+		cfg, err := walletapp.LoadConfigFromFile(driverAuth.ConfPath())
+		require.NoError(t, err)
+		client := driverAuth.NewBlockchainClient()
+		defer client.Close()
+		path := filepath.Join(t.TempDir(), "report.enc.json")
+		download := cmd.NewDownloadReportCommand(cfg, client)
+		flags := download.Command().Flags()
+		require.NoError(t, flags.Set("report-id", reportIDHex))
+		require.NoError(t, flags.Set("dest", path))
+		require.NoError(t, flags.Set("decrypt", "false"))
+		require.NoError(t, download.Exec(t.Context()))
+
+		// Read the saved file independently, as decryptreport would.
+		saved, err := os.ReadFile(path)
+		require.NoError(t, err)
+		var fields map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(saved, &fields))
+		require.NotContains(t, fields, "reportData")
+		require.NotContains(t, fields, "reportDataBase64")
+		envelope, err := walletapp.ParseDeanonymizationReport(saved)
+		require.NoError(t, err)
+		require.Equal(t, appID, envelope.ApplicationID)
+		require.Equal(t, reportID, envelope.ReportID)
+		require.Equal(t, driverAuth.UserAddress(), envelope.Authority)
+		require.NotEmpty(t, envelope.EncryptedReport)
+
+		decoded, err := walletapp.DecryptReport(t.Context(), client, cfg.KeyP521, envelope)
+		require.NoError(t, err)
+		require.Equal(t, appID, decoded.ApplicationID)
+		require.Equal(t, reportID, decoded.RequestID)
+		require.JSONEq(t, string(got.ReportData), string(decoded.ReportDataBytes))
+	})
 
 	suite.AssertNoStateUpdateErrors(t)
 	t.Log("Real deanonymize /getreport round-trip verified")
