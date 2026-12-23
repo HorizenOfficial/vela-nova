@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/big"
+	"strconv"
 
 	"github.com/HorizenOfficial/vela-nova/wallet/cmd"
 	"github.com/HorizenOfficial/vela/pkg/common"
@@ -154,13 +155,30 @@ func (d *WalletDriver) PrivateTransfer(ctx context.Context, receiver, amount, to
 // the subsequent DownloadReport call.
 func (d *WalletDriver) RequestReport(ctx context.Context, reportType, maxFee string) (common.RequestIdType, error) {
 	d.t.Helper()
+	return d.requestReport(ctx, reportType, maxFee, "", 0, 0)
+}
 
+// RequestHistoryReport requests an address's transaction history. Bounds
+// are inclusive Unix seconds. Zero leaves the corresponding bound open.
+func (d *WalletDriver) RequestHistoryReport(ctx context.Context, address string, from, to int64, maxFee string) (common.RequestIdType, error) {
+	d.t.Helper()
+	return d.requestReport(ctx, "tx_history", maxFee, address, from, to)
+}
+
+func (d *WalletDriver) requestReport(ctx context.Context, reportType, maxFee, address string, from, to int64) (common.RequestIdType, error) {
+	d.t.Helper()
 	cfg := d.loadConfig()
 	c := cmd.NewRequestReportCommand(cfg, d.newUserClient())
 	cobraCmd := c.Command()
 	require.NoError(d.t, cobraCmd.Flags().Set("max-value-fee", maxFee))
 	if reportType != "" {
 		require.NoError(d.t, cobraCmd.Flags().Set("report-type", reportType))
+	}
+	if address != "" {
+		flags := cobraCmd.Flags()
+		require.NoError(d.t, flags.Set("address", address))
+		require.NoError(d.t, flags.Set("from-timestamp", strconv.FormatInt(from, 10)))
+		require.NoError(d.t, flags.Set("to-timestamp", strconv.FormatInt(to, 10)))
 	}
 	c.SubgraphClient = d.suite.GetSubgraph()
 
