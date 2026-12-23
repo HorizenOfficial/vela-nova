@@ -16,7 +16,6 @@ import (
 )
 
 const defaultScanDepth = 200
-const scanBatchSize = 100
 
 type GetPrivateBalanceCommand struct {
 	*app.ChainCommand
@@ -28,15 +27,6 @@ func NewGetPrivateBalanceCommand(config *app.Config, customClient blockchain.Cli
 	return &GetPrivateBalanceCommand{
 		ChainCommand: chainCmd,
 	}
-}
-
-// eventHasBalance returns true if the decrypted event JSON contains a "balance" key.
-func eventHasBalance(b []byte) bool {
-	var m map[string]any
-	if err := json.Unmarshal(b, &m); err != nil {
-		return false
-	}
-	return m["balance"] != nil
 }
 
 // findTokenBalance scans decrypted events backwards (most recent first) looking for
@@ -59,60 +49,36 @@ func findTokenBalance(
 		return "", fmt.Errorf("missing keys to decrypt user events")
 	}
 
-	scanned := 0
-	for scanned < maxEvents {
-		batchSize := scanBatchSize
-		if scanned+batchSize > maxEvents {
-			batchSize = maxEvents - scanned
-		}
-
-		events, err := FetchAndDecryptUserEvents(
-			ctx,
-			subgraphClient,
-			teePubKey,
-			*privKey,
-			applicationID,
-			seedSubTypes,
-			batchSize,
-			eventHasBalance,
-		)
-		if err != nil {
-			return "", fmt.Errorf("can't retrieve events: %w", err)
-		}
-
-		// Check each event for a matching tokenAddress
-		for _, eventJSON := range events {
-			var m map[string]any
-			if err := json.Unmarshal(eventJSON, &m); err != nil {
-				continue
-			}
-
-			// Check if tokenAddress matches
-			if tokenAddr, hasToken := m["tokenAddress"]; hasToken {
-				if addrStr, ok := tokenAddr.(string); ok {
-					if !strings.EqualFold(addrStr, tokenHex) {
-						continue // different token, skip
-					}
-				}
-			}
-
-			// Found a matching event — read its balance
-			if balVal, ok := m["balance"]; ok {
-				if balStr, ok := balVal.(string); ok {
-					return balStr, nil
-				}
-			}
-		}
-
-		scanned += len(events)
-
-		// If we got fewer events than requested, there are no more
-		if len(events) < batchSize {
-			break
-		}
+	if maxEvents <= 0 {
+		return "", nil
 	}
 
-	return "", nil // not found
+	var balance string
+	scanned := 0
+	err := walkUserEvents(ctx, subgraphClient, teePubKey, *privKey, applicationID, seedSubTypes, func(plain []byte) bool {
+		var event map[string]any
+		if err := json.Unmarshal(plain, &event); err != nil || event["balance"] == nil {
+			return true
+		}
+		// Count balance events for all tokens, preserving the configured depth.
+		scanned++
+		rawAddr, present := event["tokenAddress"]
+		if !present {
+			// Only legacy ETH events omit the address. An explicit null is invalid.
+			rawAddr = ETH_TOKEN.Hex()
+		}
+		if addr, ok := rawAddr.(string); ok && strings.EqualFold(addr, tokenHex) {
+			if value, ok := event["balance"].(string); ok {
+				balance = value
+				return false
+			}
+		}
+		return scanned < maxEvents
+	})
+	if err != nil {
+		return "", fmt.Errorf("can't retrieve events: %w", err)
+	}
+	return balance, nil
 }
 
 // Exec runs the getprivatebalance flow outside of the Cobra wrapper. Returns
