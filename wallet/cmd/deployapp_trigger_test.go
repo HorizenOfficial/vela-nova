@@ -197,6 +197,7 @@ func TestDeployAppCommand_WithTrigger_AlreadyRegistered(t *testing.T) {
 
 func TestDeployAppCommand_WithTrigger_InvalidAddress(t *testing.T) {
 	for name, value := range map[string]string{
+		"empty":        "",
 		"not hex":      "0xzz",
 		"too short":    "0x1234",
 		"no prefix":    "notanaddress",
@@ -218,6 +219,44 @@ func TestDeployAppCommand_WithTrigger_InvalidAddress(t *testing.T) {
 			require.Error(t, err)
 			require.Contains(t, err.Error(), "--trigger")
 			require.EqualValues(t, 0, uploads.Load())
+		})
+	}
+}
+
+func TestDeployAppCommand_WithTrigger_InvalidProcessor(t *testing.T) {
+	key, err := crypto.GeneratePrivateKeySecp256k1()
+	require.NoError(t, err)
+	for _, name := range []string{"nil", "blank", "zero"} {
+		t.Run(name, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(http.StatusBadRequest)
+			}))
+			defer server.Close()
+
+			config := &app.Config{
+				KeySecp:             key,
+				AuthorityServiceURL: server.URL,
+				RpcUrl:              server.URL,
+			}
+			if name == "zero" {
+				config.ProcessorEndpointAddress = &ethCommon.Address{}
+			}
+			// Loading a blank ProcessorAddress also produces a non-nil zero address.
+			confFile := cmdtestutil.WriteTempConf(t, config)
+			cfg, err := app.LoadConfigFromFile(confFile)
+			require.NoError(t, err)
+			if name == "nil" {
+				cfg.ProcessorEndpointAddress = nil
+			}
+			cmd := NewDeployAppCommand(cfg, nil, confFile)
+			flags := cmd.Command().Flags()
+			require.NoError(t, flags.Set("wasm", writeTempWASM(t, []byte("dummy-wasm-module"))))
+			require.NoError(t, flags.Set("trigger", "0x1111111111111111111111111111111111111111"))
+			err = cmd.Exec(context.Background())
+			require.ErrorContains(t, err, "ProcessorAddress")
+			require.Zero(t, calls.Load(), "invalid configuration must fail before RPC or upload")
 		})
 	}
 }
