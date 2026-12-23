@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -25,8 +26,8 @@ func NewDecryptReportCommand(config *app.Config, blockchainClient blockchain.Cli
 func (c *DecryptReportCommand) Command() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "decryptreport",
-		Short: `decrypt a deanonymization report specifying file that contains it`,
-		Long:  `decrypt a deanonymization report specifying file that contains it`,
+		Short: "decrypt a saved deanonymization report",
+		Long:  "Decrypt a report saved with downloadreport --decrypt=false. The default download is already decrypted.",
 		RunE:  runWalletCommand(c.Exec),
 	}
 	cmd.Flags().StringVarP(&c.filePath, "path", "p", "", "The path of the file to decrypt (e.g., /path/to/file.txt).")
@@ -38,9 +39,15 @@ func (c *DecryptReportCommand) Exec(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("error reading file %s: %w", c.filePath, err)
 	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return fmt.Errorf("empty report file %s", c.filePath)
+	}
 	report, err := app.ParseDeanonymizationReport(data)
 	if err != nil {
 		return fmt.Errorf("error parsing report from file %s: %w", c.filePath, err)
+	}
+	if len(report.EncryptedReport) == 0 {
+		return fmt.Errorf("missing or empty encryptedReport in %s (use downloadreport --decrypt=false to save an encrypted report)", c.filePath)
 	}
 	if err := c.InitChainClient(ctx); err != nil {
 		return fmt.Errorf("error connecting to rpc node: %w", err)
