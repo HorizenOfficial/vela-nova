@@ -109,6 +109,7 @@ func (c *PrivateTransferCommand) Exec(ctx context.Context) error {
 func (c *PrivateTransferCommand) Command() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "privatetransfer",
+		Args:  rejectPositionalTokenArgs,
 		Short: `submits a private transfer request to a receiver address`,
 		Long:  `submits a private transfer request to a receiver address`,
 		Run: func(cmd *cobra.Command, args []string) {
