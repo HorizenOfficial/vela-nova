@@ -19,17 +19,22 @@ func NewGenerateKeysCommand() *GenerateKeysCommand {
 }
 
 func (c *GenerateKeysCommand) Command() *cobra.Command {
-	cmd := &cobra.Command{
+	return newGenerateKeysCommand(services.GenerateKeysWithError)
+}
+
+func newGenerateKeysCommand(generate func() (string, string, error)) *cobra.Command {
+	return &cobra.Command{
 		Use:   "generatekeys",
 		Short: `generate new private keys and print them on the terminal`,
 		Long:  `generate new private keys and print them on the terminal`,
-		Run: func(cmd *cobra.Command, args []string) {
-			keyP521, keySecp := services.GenerateKeys()
-			fmt.Println(string("P521:"))
-			fmt.Println(string(keyP521))
-			fmt.Println(string("secp:"))
-			fmt.Println(string(keySecp))
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cmd.SilenceUsage = true
+			p521, secp, err := generate()
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "P521:\n%s\nsecp:\n%s\n", p521, secp)
+			return err
 		},
 	}
-	return cmd
 }
