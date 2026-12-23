@@ -64,7 +64,7 @@ func (c *DepositCommand) Exec(ctx context.Context) error {
 
 	fmt.Println("Waiting for confirmation from Vela")
 	if err := c.WaitForRequestCompleted(requestID, ctx); err != nil {
-		return fmt.Errorf("Deposit failed: %w", err)
+		return confirmationError("Deposit", requestID, err)
 	}
 	fmt.Println("Deposit completed successfully")
 	return nil

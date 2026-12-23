@@ -100,7 +100,7 @@ func (c *PrivateTransferCommand) Exec(ctx context.Context) error {
 
 	fmt.Printf("Waiting for confirmation from Vela for requestID: %s\n", requestID)
 	if err := c.WaitForRequestCompleted(requestID, ctx); err != nil {
-		return fmt.Errorf("Private transfer failed: %w", err)
+		return confirmationError("Private transfer", requestID, err)
 	}
 	fmt.Println("Private transfer completed successfully")
 	return nil

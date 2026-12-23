@@ -90,7 +90,7 @@ func (c *WithdrawCommand) Exec(ctx context.Context) error {
 
 	fmt.Println("Waiting for confirmation from Vela")
 	if err := c.WaitForRequestCompleted(requestID, ctx); err != nil {
-		return fmt.Errorf("Withdrawal failed: %w", err)
+		return confirmationError("Withdrawal", requestID, err)
 	}
 
 	fmt.Println("Withdrawal completed successfully, funds moved from the private state to the bridge contract and ready to be claimed")
