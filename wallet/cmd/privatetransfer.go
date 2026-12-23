@@ -58,6 +58,10 @@ func (c *PrivateTransferCommand) Exec(ctx context.Context) error {
 		return fmt.Errorf("invalid max fee amount: %w", err)
 	}
 
+	if err := runtimeapp.ValidateInvoiceID(c.invoiceID); err != nil {
+		return err
+	}
+
 	if err := c.InitChainClient(ctx); err != nil {
 		return fmt.Errorf("connecting to rpc node: %w", err)
 	}
@@ -66,10 +70,6 @@ func (c *PrivateTransferCommand) Exec(ctx context.Context) error {
 	toAddr, err := types.HexToAddress(to.Hex())
 	if err != nil {
 		return fmt.Errorf("invalid receiver address, could not convert to byte array: %w", err)
-	}
-
-	if len(c.invoiceID) > runtimeapp.MaxInvoiceIDLength {
-		return fmt.Errorf("invoice_id exceeds maximum length of %d characters", runtimeapp.MaxInvoiceIDLength)
 	}
 
 	tokenAddr, err := types.HexToAddress(tokenInfo.Address.Hex())
@@ -116,7 +116,7 @@ func (c *PrivateTransferCommand) Command() *cobra.Command {
 	cmd.Flags().StringVarP(&c.value, "amount", "a", "", "The amount to transfer (e.g., '1.5 ETH', '100' for ERC-20)")
 	cmd.Flags().StringVarP(&c.receiver, "to", "t", "", "The receiver address of the private transfer")
 	cmd.Flags().StringVarP(&c.maxFeeValue, "max-value-fee", "f", "100 wei", "Maximum fee value reserved for this request (always ETH)")
-	cmd.Flags().StringVarP(&c.invoiceID, "invoice-id", "i", "", "Optional invoice ID to include in the transfer event")
+	cmd.Flags().StringVarP(&c.invoiceID, "invoice-id", "i", "", fmt.Sprintf("Optional invoice ID to include in the transfer event (max %d UTF-8 bytes)", runtimeapp.MaxInvoiceIDLength))
 	cmd.Flags().StringVarP(&c.token, "token", "k", "", "Token symbol or address (default: ETH)")
 	return cmd
 }
