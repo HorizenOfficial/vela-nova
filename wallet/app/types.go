@@ -93,7 +93,7 @@ func fileExists(path string) bool {
 // commented out with a timestamp and the new value is written below it.
 // If the existing value is the same, the line is replaced in place (no comment).
 // If no existing line is found, the new value is appended to the file.
-// Handles both "ApplicationID=X" and "ApplicationID = X" (spaces around =).
+// Collapse duplicate entries so a later property cannot override the saved ID.
 func SaveApplicationID(confFile string, appID common.ApplicationIdType) error {
 	data, err := os.ReadFile(confFile)
 	if err != nil {
@@ -109,24 +109,23 @@ func SaveApplicationID(confFile string, appID common.ApplicationIdType) error {
 	for scanner.Scan() {
 		line := scanner.Text()
 		trimmed := strings.TrimSpace(line)
-		// Match "ApplicationID=X", "ApplicationID = X", etc. (properties format allows spaces around =)
-		isAppIDLine := false
-		if !found && !strings.HasPrefix(trimmed, "#") && strings.HasPrefix(trimmed, "ApplicationID") {
-			rest := strings.TrimPrefix(trimmed, "ApplicationID")
-			rest = strings.TrimSpace(rest)
-			if len(rest) > 0 && rest[0] == '=' {
-				isAppIDLine = true
-				oldValue := strings.TrimSpace(rest[1:])
-				if oldValue != "" && oldValue != strconv.FormatUint(uint64(appID), 10) {
-					out = append(out, fmt.Sprintf("# Previous ApplicationID (replaced by deployapp on %s)", timestamp))
-					out = append(out, "# "+trimmed)
-				}
-				out = append(out, newValue)
-				found = true
-			}
-		}
-		if !isAppIDLine {
+		// Match the exact key and the separators accepted by the properties reader.
+		rest, ok := strings.CutPrefix(trimmed, "ApplicationID")
+		if !ok || (rest != "" && !strings.ContainsAny(rest[:1], "=: \t\f")) {
 			out = append(out, line)
+			continue
+		}
+		oldValue := strings.TrimSpace(rest)
+		if strings.HasPrefix(oldValue, "=") || strings.HasPrefix(oldValue, ":") {
+			oldValue = strings.TrimSpace(oldValue[1:])
+		}
+		if oldValue != "" && oldValue != strconv.FormatUint(uint64(appID), 10) {
+			out = append(out, fmt.Sprintf("# Previous ApplicationID (replaced by deployapp on %s)", timestamp))
+			out = append(out, "# "+trimmed)
+		}
+		if !found {
+			out = append(out, newValue)
+			found = true
 		}
 	}
 	if err := scanner.Err(); err != nil {
