@@ -2,6 +2,16 @@
 
 Privacy-preserving token transfer application for the Horizen Vela platform. Includes a WASM runtime for confidential transactions inside the TEE and a client-side wallet CLI.
 
+> [!WARNING]
+> **Vela Nova is a demo reference implementation and is not production-ready.** It shows how to build an application on the Horizen Vela platform and is intended for evaluation and testing only.
+>
+> - Do not use it with real funds or sensitive data.
+> - APIs, state formats and wallet commands may change without notice or backward compatibility.
+> - The [LICENSE](LICENSE) (Business Source License 1.1) does not permit production use before the Change Date. For other licensing arrangements, contact The Horizen Foundation.
+> - Anyone building on this code is responsible for their own security review, testing and regulatory compliance.
+>
+> The software is provided "as is", without warranty of any kind.
+
 [runtime/](runtime/) <br/>
 Application runtime for Horizen Vela
 
