@@ -31,6 +31,7 @@ type DeployAppCommand struct {
 	confFile      string // path to wallet.conf for persisting ApplicationID
 	allowedTokens []string
 	deployPayload string      // raw JSON constructor params; mutually exclusive with allowedTokens
+	payloadFlag   *pflag.Flag // distinguish an omitted --deploy-payload from empty input
 	triggerFlag   *pflag.Flag // distinguish an omitted --trigger from an explicitly empty address
 	out           io.Writer   // command output; os.Stdout by default
 }
@@ -61,6 +62,7 @@ func (c *DeployAppCommand) Command() *cobra.Command {
 	cmd.Flags().String("trigger", "",
 		"Address of a trigger contract to register for the deployed app. "+
 			"Must be an existing contract on the chain.")
+	c.payloadFlag = cmd.Flags().Lookup("deploy-payload")
 	c.triggerFlag = cmd.Flags().Lookup("trigger")
 	cmd.MarkFlagsMutuallyExclusive("allowed-tokens", "deploy-payload")
 	_ = cmd.MarkFlagRequired("wasm")
@@ -80,7 +82,7 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 		return fmt.Errorf("--wasm is required")
 	}
 
-	if c.deployPayload != "" {
+	if c.deployPayload != "" || (c.payloadFlag != nil && c.payloadFlag.Changed) {
 		if len(c.allowedTokens) > 0 {
 			return fmt.Errorf("--deploy-payload cannot be used together with --allowed-tokens")
 		}

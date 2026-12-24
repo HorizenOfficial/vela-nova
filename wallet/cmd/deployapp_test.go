@@ -745,6 +745,28 @@ func TestDeployAppCommand_WithDeployPayload(t *testing.T) {
 	require.JSONEq(t, cmd.deployPayload, string(payload.ConstructorParams))
 }
 
+func TestDeployAppCommand_DeployPayloadFlag(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.wasm")
+	for _, tt := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"omitted", nil, "failed to read wasm file"},
+		{"empty", []string{"--deploy-payload="}, "--deploy-payload is not valid JSON"},
+		{"empty argument", []string{"--deploy-payload", ""}, "--deploy-payload is not valid JSON"},
+		{"valid object", []string{"--deploy-payload={}"}, "failed to read wasm file"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &app.Config{AuthorityServiceURL: "http://127.0.0.1:0"}
+			cmd := NewDeployAppCommand(cfg, nil, "").Command()
+			cmd.SilenceErrors = true
+			cmd.SetArgs(append([]string{"--wasm", missing}, tt.args...))
+			require.ErrorContains(t, cmd.Execute(), tt.want)
+		})
+	}
+}
+
 // TestDeployAppCommand_WithDeployPayload_InvalidJSON verifies that a
 // non-JSON --deploy-payload is rejected before anything is uploaded or submitted.
 func TestDeployAppCommand_WithDeployPayload_InvalidJSON(t *testing.T) {
