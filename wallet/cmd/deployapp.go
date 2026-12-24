@@ -182,30 +182,28 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 		return fmt.Errorf("deploy app failed: %w", waitErr)
 	}
 
-	// Persist the ApplicationID on success OR timeout.
-	//
-	// On timeout, the deploy may have succeeded on-chain but the subgraph confirmation
-	// was not received in time. We save the ID so the user does not lose it.
-	//
-	// If the deploy actually failed on-chain despite the timeout (rare: requires the
-	// subgraph to be down while the executor rejects the request), the user will see
-	// an "invalid application ID" error on the next command. Recovery options:
-	//   1. Re-run "deployapp" — it uploads the WASM again, gets a fresh appID, and
-	//      overwrites the stale value in wallet.conf (old value is commented out).
-	//   2. Manually check the subgraph or contract to verify registration, then
-	//      edit wallet.conf if needed.
-	if err := app.SaveApplicationID(c.confFile, appID); err != nil {
-		return fmt.Errorf("failed to save ApplicationID to %s: %w", c.confFile, err)
+	// A timeout leaves the deployment outcome unknown. Try to persist the
+	// assigned ID, but don't let a failed save hide the submitted request.
+	saveErr := app.SaveApplicationID(c.confFile, appID)
+	if saveErr != nil {
+		saveErr = fmt.Errorf("failed to save ApplicationID to %s: %w", c.confFile, saveErr)
+	} else {
+		fmt.Fprintf(c.out, "ApplicationID=%d saved to %s\n", appID, c.confFile)
 	}
-	fmt.Fprintf(c.out, "ApplicationID=%d saved to %s\n", appID, c.confFile)
 
 	if waitErr != nil {
-		// Timeout path — ID is saved but confirmation was not received.
-		if withTrigger {
-			return fmt.Errorf("deploy confirmation timed out (ApplicationID %d saved to %s; trigger %s stays registered only if the deploy succeeds): %w",
-				appID, c.confFile, triggerAddr.Hex(), waitErr)
+		details := fmt.Sprintf("ApplicationID %d", appID)
+		if saveErr == nil {
+			details += " saved to " + c.confFile
 		}
-		return fmt.Errorf("deploy confirmation timed out (ApplicationID %d saved to %s): %w", appID, c.confFile, waitErr)
+		if withTrigger {
+			details += fmt.Sprintf("; trigger %s stays registered only if the deploy succeeds", triggerAddr.Hex())
+		}
+		waitErr = fmt.Errorf("deploy confirmation timed out (%s): %w. Request ID: %s. Check its status before retrying",
+			details, waitErr, requestID)
+	}
+	if waitErr != nil || saveErr != nil {
+		return errors.Join(waitErr, saveErr)
 	}
 
 	fmt.Fprintf(c.out, "Deploy app completed successfully. ApplicationID: %d\n", appID)
