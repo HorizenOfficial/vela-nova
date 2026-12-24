@@ -14,7 +14,6 @@ import (
 
 	velacommon "github.com/HorizenOfficial/vela-common-go/common"
 	"github.com/HorizenOfficial/vela-common-go/wasm/types"
-	"golang.org/x/crypto/sha3"
 	"github.com/HorizenOfficial/vela-nova/payment-app/app"
 	"github.com/HorizenOfficial/vela/pkg/common"
 	"github.com/HorizenOfficial/vela/pkg/logger"
@@ -22,6 +21,7 @@ import (
 	ethCommon "github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/sha3"
 )
 
 var (
@@ -130,6 +130,39 @@ func TestIntegration_Deploy(t *testing.T) {
 		assert.True(t, stateData.AllowedTokens[ethAddressHex()], "ETH always allowed")
 		assert.True(t, stateData.AllowedTokens[usdcTokenHex], "USDC should be allowed")
 		assert.Len(t, stateData.AllowedTokens, 2)
+	})
+
+	t.Run("MixedCaseAllowedToken", func(t *testing.T) {
+		appId := common.NewApplicationId(3)
+		require.NotEqual(t, usdcTokenHex, usdcToken.Hex(), "fixture must contain uppercase hex letters")
+		state := deployWithTokens(t, runtime, appId, wasmBytes, usdcToken.Hex())
+
+		var stateData app.ApplicationInternalState
+		require.NoError(t, json.Unmarshal(state, &stateData))
+		assert.True(t, stateData.AllowedTokens[usdcTokenHex])
+
+		sender := ethCommon.HexToAddress("0x01")
+		amount := big.NewInt(1_000_000)
+		updated, events, _, _, failure := runtime.Deposit(context.Background(), appId, sender, usdcToken, amount, state, wasmBytes)
+		require.Nil(t, failure)
+		require.Len(t, events, 1)
+		assert.Equal(t, types.NewUint256(1_000_000).String(), getBalanceFromState(t, updated, sender.Hex(), usdcTokenHex))
+	})
+
+	t.Run("DuplicateTokenCasing", func(t *testing.T) {
+		upper := "0x" + strings.ToUpper(usdcTokenHex[2:])
+		state := deployWithTokens(t, runtime, common.NewApplicationId(4), wasmBytes, usdcTokenHex, upper)
+
+		var stateData app.ApplicationInternalState
+		require.NoError(t, json.Unmarshal(state, &stateData))
+		assert.Equal(t, map[string]bool{ethAddressHex(): true, usdcTokenHex: true}, stateData.AllowedTokens)
+	})
+
+	t.Run("InvalidTokenPrefix", func(t *testing.T) {
+		params, err := json.Marshal(app.DeployParams{AllowedTokens: []string{strings.ToUpper(usdcTokenHex)}})
+		require.NoError(t, err)
+		_, _, err = runtime.Deploy(context.Background(), common.NewApplicationId(5), params, wasmBytes)
+		require.ErrorContains(t, err, "invalid token address")
 	})
 }
 
