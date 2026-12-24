@@ -51,13 +51,14 @@ func Deploy(appId int64, paramsJSON string) types.DeployResult {
 			}
 		}
 		for _, tokenHex := range params.AllowedTokens {
-			if _, err := types.HexToAddress(tokenHex); err != nil {
+			token, err := types.HexToAddress(tokenHex)
+			if err != nil {
 				utils.LogError("Deploy: invalid token address %q: %v", tokenHex, err)
 				return types.DeployResult{
 					Error: fmt.Sprintf("invalid token address %q: %v", tokenHex, err),
 				}
 			}
-			allowedTokens[tokenHex] = true
+			allowedTokens[token.Hex()] = true
 		}
 	}
 
