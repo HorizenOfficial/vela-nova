@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 	"math/big"
 
 	velacommon "github.com/HorizenOfficial/vela-common-go/common"
@@ -31,6 +32,10 @@ func runWalletCommand(exec func(context.Context) error) func(*cobra.Command, []s
 	return func(cmd *cobra.Command, _ []string) error {
 		// Flag validation has passed. Runtime errors don't need the usage text.
 		cmd.SilenceUsage = true
+		// Only an omitted --token should select the default asset.
+		if token := cmd.Flags().Lookup("token"); token != nil && token.Changed && token.Value.String() == "" {
+			return fmt.Errorf("--token cannot be empty")
+		}
 		return exec(resolveContext(cmd))
 	}
 }
