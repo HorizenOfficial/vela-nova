@@ -222,8 +222,19 @@ func LoadConfigFromFile(confFileName string) (*Config, error) {
 			return nil, fmt.Errorf("error loading conf file %w", err)
 		}
 
+		// Generated configs may contain empty placeholders. Only missing keys
+		// are errors here. MustGetString would terminate the calling process.
+		required := make(map[string]string)
+		for _, name := range []string{"keySecp256k1", "keyP521", "rpcUrl", "ProcessorAddress", "TeeAuthenticatorAddress"} {
+			value, ok := config.Get(name)
+			if !ok {
+				return nil, fmt.Errorf("missing required configuration property %q", name)
+			}
+			required[name] = value
+		}
+
 		var keySecp *cryptotypes.PrivateKeySecp256k1
-		if keySecpFromFile := config.MustGetString("keySecp256k1"); keySecpFromFile != "" {
+		if keySecpFromFile := required["keySecp256k1"]; keySecpFromFile != "" {
 			keySecp, err = crypto.ImportPrivateKeySecp256k1FromHex(keySecpFromFile)
 			if err != nil {
 				return nil, fmt.Errorf("error importing secp256 key: %w", err)
@@ -231,13 +242,13 @@ func LoadConfigFromFile(confFileName string) (*Config, error) {
 		}
 
 		var keyP521 *cryptotypes.PrivateKeyP521
-		if keyP521FromFile := config.MustGetString("keyP521"); keyP521FromFile != "" {
+		if keyP521FromFile := required["keyP521"]; keyP521FromFile != "" {
 			keyP521, err = crypto.ImportPrivateKeyP521FromHex(keyP521FromFile)
 			if err != nil {
 				return nil, fmt.Errorf("error importing P521 key: %w", err)
 			}
 		}
-		rpcUrl := config.MustGetString("rpcUrl")
+		rpcUrl := required["rpcUrl"]
 		authorityURL := config.GetString("AuthorityServiceURL", "")
 		subgraphURL := config.GetString("SubgraphURL", "")
 		if subgraphURL != "" {
@@ -247,7 +258,7 @@ func LoadConfigFromFile(confFileName string) (*Config, error) {
 		}
 
 		var processorEndpointAddress ethCommon.Address
-		if processorAddress := config.MustGetString("ProcessorAddress"); processorAddress != "" {
+		if processorAddress := required["ProcessorAddress"]; processorAddress != "" {
 			if !ethCommon.IsHexAddress(processorAddress) {
 				return nil, fmt.Errorf("processor address %s is not a valid hex address", processorAddress)
 			}
@@ -255,7 +266,7 @@ func LoadConfigFromFile(confFileName string) (*Config, error) {
 		}
 
 		var teeAuthenticatorAddress ethCommon.Address
-		if teeAddress := config.MustGetString("TeeAuthenticatorAddress"); teeAddress != "" {
+		if teeAddress := required["TeeAuthenticatorAddress"]; teeAddress != "" {
 			if !ethCommon.IsHexAddress(teeAddress) {
 				return nil, fmt.Errorf("tee authenticator address %s is not a valid hex address", teeAddress)
 			}
