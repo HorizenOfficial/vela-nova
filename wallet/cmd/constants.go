@@ -36,16 +36,20 @@ func runWalletCommand(exec func(context.Context) error) func(*cobra.Command, []s
 	}
 }
 
-// parseAssetAmount checks the uint256 limit in base units, after applying
-// the ETH denomination or ERC-20 decimals. SetBytes would discard high bits.
 func parseAssetAmount(tokens *app.TokenRegistry, info *app.TokenInfo, value string) (*big.Int, error) {
-	var amount *big.Int
-	var err error
 	if info.Address == ETH_TOKEN {
-		amount, err = app.ParseEtherValue(value)
-	} else {
-		amount, err = tokens.ParseAmount(value, info)
+		return parseWeiAmount(value)
 	}
+	return checkUint256(tokens.ParseAmount(value, info))
+}
+
+func parseWeiAmount(value string) (*big.Int, error) {
+	return checkUint256(app.ParseEtherValue(value))
+}
+
+// Check the uint256 limit after applying the ETH denomination or ERC-20
+// decimals. SetBytes would discard high bits from an oversized value.
+func checkUint256(amount *big.Int, err error) (*big.Int, error) {
 	if err != nil {
 		return nil, err
 	}

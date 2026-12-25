@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"math/big"
 
 	"github.com/HorizenOfficial/vela-nova/wallet/app"
 	"github.com/HorizenOfficial/vela/pkg/blockchain"
@@ -40,9 +41,13 @@ func (c *DepositCommand) Exec(ctx context.Context) error {
 		return fmt.Errorf("invalid amount: %w", err)
 	}
 
-	maxFeeValue, err := app.ParseEtherValue(c.maxFeeValue)
+	maxFeeValue, err := parseWeiAmount(c.maxFeeValue)
 	if err != nil {
 		return fmt.Errorf("invalid max fee amount: %w", err)
+	}
+	// Only native deposits send the amount and fee together as msg.value.
+	if tokenInfo.Address == ETH_TOKEN && new(big.Int).Add(amount, maxFeeValue).BitLen() > 256 {
+		return fmt.Errorf("deposit amount plus max fee exceeds uint256 range")
 	}
 
 	if err := c.InitChainClient(ctx); err != nil {

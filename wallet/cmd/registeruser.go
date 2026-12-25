@@ -29,7 +29,7 @@ func (c *RegisterUserCommand) Exec(ctx context.Context) error {
 		return err
 	}
 
-	maxFeeValue, err := app.ParseEtherValue(c.maxFeeValue)
+	maxFeeValue, err := parseWeiAmount(c.maxFeeValue)
 	if err != nil {
 		return fmt.Errorf("invalid max fee amount: %w", err)
 	}

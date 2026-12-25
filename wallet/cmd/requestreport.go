@@ -36,7 +36,7 @@ func (c *RequestReportCommand) Exec(ctx context.Context) (common.RequestIdType, 
 		return common.RequestIdType{}, err
 	}
 
-	maxFeeValue, err := app.ParseEtherValue(c.maxFeeValue)
+	maxFeeValue, err := parseWeiAmount(c.maxFeeValue)
 	if err != nil {
 		return common.RequestIdType{}, fmt.Errorf("invalid max fee amount: %w", err)
 	}

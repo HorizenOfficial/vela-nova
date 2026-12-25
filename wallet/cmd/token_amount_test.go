@@ -90,3 +90,60 @@ func TestAssetAmountOverflowBeforeRPC(t *testing.T) {
 		}
 	}
 }
+
+func TestMaxFeeOverflowBeforeRPC(t *testing.T) {
+	cfg := &app.Config{ApplicationID: 1, Tokens: amountTestRegistry(t)}
+	limit := new(big.Int).Lsh(big.NewInt(1), 256)
+	for _, fee := range []string{limit.String() + " wei", app.FormatTokenAmount(limit, 18, "ETH")} {
+		for _, cmd := range []*cobra.Command{
+			NewDeployAppCommand(cfg, nil, "").Command(),
+			NewRegisterUserCommand(cfg, nil).Command(),
+			NewDepositCommand(cfg, nil).Command(),
+			NewPrivateTransferCommand(cfg, nil).Command(),
+			NewWithdrawCommand(cfg, nil).Command(),
+			NewRequestReportCommand(cfg, nil).Command(),
+		} {
+			t.Run(cmd.Name()+"/"+fee, func(t *testing.T) {
+				args := []string{"--max-value-fee", fee}
+				switch cmd.Name() {
+				case "deployapp":
+					args = append(args, "--wasm", "missing.wasm")
+				case "privatetransfer", "withdraw":
+					args = append(args, "--to", "0x1111111111111111111111111111111111111111")
+					fallthrough
+				case "deposit":
+					args = append(args, "--amount", "1 wei")
+				}
+				cmd.SetArgs(args)
+				cmd.SilenceErrors = true
+				require.ErrorContains(t, cmd.Execute(), "invalid max fee amount: value exceeds uint256 range")
+			})
+		}
+	}
+}
+
+func TestDepositValueUint256Boundary(t *testing.T) {
+	cfg := &app.Config{ApplicationID: 1, Tokens: amountTestRegistry(t), SubgraphURL: "http://127.0.0.1:1"}
+	max := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))
+	maxWei := max.String() + " wei"
+	// Valid combinations reach client initialization with an intentionally incomplete config.
+	const rpc = "connecting to rpc node"
+	const overflow = "deposit amount plus max fee exceeds uint256 range"
+	for _, tt := range []struct {
+		name, token, amount, fee, want string
+	}{
+		{"zero fee", "ETH", maxWei, "0 wei", rpc},
+		{"maximum fee", "ETH", "0 wei", maxWei, rpc},
+		{"exact limit", "ETH", new(big.Int).Sub(max, big.NewInt(1)).String() + " wei", "1 wei", rpc},
+		{"amount plus fee overflows", "ETH", maxWei, "1 wei", overflow},
+		{"maximum fee plus amount overflows", "ETH", "1 wei", maxWei, overflow},
+		{"separate token and fee", "USDC", app.FormatTokenAmount(max, 6, ""), maxWei, rpc},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := NewDepositCommand(cfg, nil).Command()
+			cmd.SetArgs([]string{"--token", tt.token, "--amount", tt.amount, "--max-value-fee", tt.fee})
+			cmd.SilenceErrors = true
+			require.ErrorContains(t, cmd.Execute(), tt.want)
+		})
+	}
+}

@@ -71,7 +71,7 @@ func (c *DeployAppCommand) Command() *cobra.Command {
 // drivers (wallet/testutil) can invoke it directly after setting flag-bound
 // struct fields via cmd.Flags().Set(...).
 func (c *DeployAppCommand) Exec(ctx context.Context) error {
-	maxFeeValue, err := app.ParseEtherValue(c.maxFeeValue)
+	maxFeeValue, err := parseWeiAmount(c.maxFeeValue)
 	if err != nil {
 		return fmt.Errorf("invalid max fee amount: %w", err)
 	}
