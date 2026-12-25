@@ -43,18 +43,36 @@ func NewDeployAppCommand(config *app.Config, blockchainClient blockchain.Client,
 	}
 }
 
+type allowedTokensFlag struct{ pflag.Value }
+
+func (f allowedTokensFlag) Set(value string) error {
+	// StringSlice drops an empty occurrence, even between two valid flags.
+	if value == "" {
+		return errors.New("empty token list")
+	}
+	return f.Value.Set(value)
+}
+
 func (c *DeployAppCommand) Command() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "deployapp",
 		Short: `Uploads a wasm artifact and triggers app deployment`,
 		Long:  `Uploads a wasm artifact to the authority service and submits a deploy request with an artifact descriptor payload.`,
-		RunE:  runWalletCommand(c.Exec),
+		Args: func(_ *cobra.Command, args []string) error {
+			if len(args) != 0 {
+				return fmt.Errorf("deployapp takes no positional arguments. Pass --allowed-tokens as a comma-separated list without spaces")
+			}
+			return nil
+		},
+		RunE: runWalletCommand(c.Exec),
 	}
 	cmd.Flags().StringVarP(&c.maxFeeValue, "max-value-fee", "f", "100 wei", "Maximum fee value reserved for this request (e.g., 0.1 ETH)")
 	cmd.Flags().StringVar(&c.wasmPath, "wasm", "", "Path to wasm module file to upload and deploy")
 	cmd.Flags().StringSliceVar(&c.allowedTokens, "allowed-tokens", nil,
 		"Comma-separated ERC-20 symbols or hex addresses to allowlist at deploy (ETH is always allowed). "+
 			"Symbols are resolved via the wallet.conf token registry.")
+	tokens := cmd.Flags().Lookup("allowed-tokens")
+	tokens.Value = allowedTokensFlag{tokens.Value}
 	cmd.Flags().StringVar(&c.deployPayload, "deploy-payload", "",
 		"Arbitrary JSON string sent as the deploy payload (constructor params) to the app. "+
 			"Only checked to be valid JSON. Cannot be combined with --allowed-tokens.")
@@ -285,6 +303,9 @@ func (c *DeployAppCommand) constructorParams() (velacommon.ConstructorParams, er
 	var resolved []string
 	seen := make(map[string]bool)
 	for _, token := range c.allowedTokens {
+		if strings.TrimSpace(token) == "" {
+			return nil, fmt.Errorf("--allowed-tokens: empty token in list")
+		}
 		info, err := c.Config.Tokens.ResolveToken(token)
 		if err != nil {
 			return nil, fmt.Errorf("--allowed-tokens: %w", err)

@@ -418,6 +418,46 @@ func shaHex(payload []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func TestDeployAppCommand_AllowedTokenArguments(t *testing.T) {
+	const usdc = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+	props, err := properties.LoadString("token.USDC.address=" + usdc + "\ntoken.USDC.decimals=6\n")
+	require.NoError(t, err)
+	tokens, err := app.LoadTokenRegistry(props)
+	require.NoError(t, err)
+
+	// Only valid input should reach the WASM read.
+	const readError = "failed to read wasm file"
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"omitted", nil, readError},
+		{"explicit ETH", []string{"--allowed-tokens", "ETH"}, readError},
+		{"CSV and repeated flags", []string{"--allowed-tokens=USDC,ETH", "--allowed-tokens", usdc}, readError},
+		{"unknown symbol", []string{"--allowed-tokens=USDC,DAI"}, "unknown token"},
+		{"space after comma", []string{"--allowed-tokens", "USDC,", "DAI"}, "positional"},
+		{"extra token", []string{"--allowed-tokens", "USDC", "DAI"}, "positional"},
+		{"after terminator", []string{"--", "USDC"}, "positional"},
+		{"empty flag", []string{"--allowed-tokens="}, "empty token"},
+		{"empty first flag", []string{"--allowed-tokens=", "--allowed-tokens=USDC"}, "empty token"},
+		{"empty second flag", []string{"--allowed-tokens=USDC", "--allowed-tokens="}, "empty token"},
+		{"leading comma", []string{"--allowed-tokens=,USDC"}, "empty token"},
+		{"trailing comma", []string{"--allowed-tokens=USDC,"}, "empty token"},
+		{"adjacent commas", []string{"--allowed-tokens=ETH,,USDC"}, "empty token"},
+		{"blank entry", []string{"--allowed-tokens", "USDC,  ,ETH"}, "empty token"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &app.Config{Tokens: tokens, AuthorityServiceURL: "http://127.0.0.1:1"}
+			cmd := NewDeployAppCommand(cfg, nil, "").Command()
+			cmd.SilenceUsage = true
+			cmd.SilenceErrors = true
+			cmd.SetArgs(append([]string{"--wasm", filepath.Join(t.TempDir(), "missing.wasm")}, tc.args...))
+			require.ErrorContains(t, cmd.Execute(), tc.want)
+		})
+	}
+}
+
 // TestDeployAppCommand_WithAllowedTokens verifies that --allowed-tokens values
 // are resolved via the wallet.conf token registry, normalized to lowercase hex,
 // and embedded in the DeployDescriptor's ConstructorParams.
