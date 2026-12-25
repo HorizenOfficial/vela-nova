@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 	"math/big"
 
 	velacommon "github.com/HorizenOfficial/vela-common-go/common"
@@ -35,13 +36,25 @@ func runWalletCommand(exec func(context.Context) error) func(*cobra.Command, []s
 	}
 }
 
-// parseAssetAmount parses a user-supplied amount into a *big.Int, routing to
-// the ETH parser for native ETH and to the token registry's ERC-20 parser
-// otherwise. Keeps the ETH/ERC-20 branching in one place for commands that
-// accept an asset amount (deposit, withdraw).
 func parseAssetAmount(tokens *app.TokenRegistry, info *app.TokenInfo, value string) (*big.Int, error) {
 	if info.Address == ETH_TOKEN {
-		return app.ParseEtherValue(value)
+		return parseWeiAmount(value)
 	}
-	return tokens.ParseAmount(value, info)
+	return checkUint256(tokens.ParseAmount(value, info))
+}
+
+func parseWeiAmount(value string) (*big.Int, error) {
+	return checkUint256(app.ParseEtherValue(value))
+}
+
+// Check the uint256 limit after applying the ETH denomination or ERC-20
+// decimals. SetBytes would discard high bits from an oversized value.
+func checkUint256(amount *big.Int, err error) (*big.Int, error) {
+	if err != nil {
+		return nil, err
+	}
+	if amount.BitLen() > 256 {
+		return nil, fmt.Errorf("value exceeds uint256 range")
+	}
+	return amount, nil
 }
