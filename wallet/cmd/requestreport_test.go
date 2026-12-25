@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/HorizenOfficial/vela-nova/wallet/app"
 	"github.com/HorizenOfficial/vela-nova/wallet/cmd/testutil"
+	"github.com/HorizenOfficial/vela/pkg/common"
 	cryptotypes "github.com/HorizenOfficial/vela/pkg/common/crypto"
 	"github.com/HorizenOfficial/vela/pkg/crypto"
 	"github.com/stretchr/testify/assert"
@@ -91,4 +94,49 @@ func TestRequestReportCmd(t *testing.T) {
 		require.ErrorContains(t, cmd.Execute(), "Deanonymization request failed: internal error (code 2)")
 	})
 
+	t.Run("Timeout preserves the submitted report ID", func(t *testing.T) {
+		cfg := &app.Config{
+			KeySecp:                   Key1,
+			KeyP521:                   key2,
+			ApplicationID:             appID,
+			BlockchainPollingInterval: 1,
+			BlockchainPollingTimeout:  1,
+		}
+		reportCmd := NewRequestReportCommand(cfg, testutil.SetupNewBlockChainClient(testHelper))
+		reportCmd.SubgraphClient = testutil.SubgraphClientEmpty()
+		cmd := reportCmd.Command()
+		cmd.SetArgs([]string{})
+		var stderr bytes.Buffer
+		cmd.SetErr(&stderr)
+
+		// Leave the request pending. The user needs its ID even without confirmation.
+		require.ErrorIs(t, cmd.Execute(), app.ErrPollingTimeout)
+		client := testutil.SetupNewBlockChainClient(testHelper)
+		defer client.Close()
+		_, pending, _, err := client.GetPendingRequestsWithStateRoot(t.Context(), 1)
+		require.NoError(t, err)
+		require.Len(t, pending, 1)
+		reportID := fmt.Sprintf("%d_%s", appID, pending[0].RequestID)
+		require.Contains(t, stderr.String(), reportID)
+		require.NotContains(t, stderr.String(), "request failed")
+	})
+}
+
+func TestInterruptedReportConfirmation(t *testing.T) {
+	appID := common.NewApplicationId(42)
+	id := common.RequestIdType{1}
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded, app.ErrPollingTimeout} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			err := reportConfirmationError(appID, id, fmt.Errorf("waiting: %w", cause))
+			require.ErrorIs(t, err, cause)
+			require.ErrorContains(t, err, "submitted but not confirmed")
+			require.ErrorContains(t, err, fmt.Sprintf("Report id: 42_%s", id))
+			require.NotContains(t, err.Error(), "failed")
+		})
+	}
+
+	rejected := errors.New("rejected (code 2)")
+	err := reportConfirmationError(appID, id, rejected)
+	require.ErrorIs(t, err, rejected)
+	require.EqualError(t, err, "Deanonymization request failed: rejected (code 2)")
 }
