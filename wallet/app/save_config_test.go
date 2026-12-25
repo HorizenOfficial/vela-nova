@@ -122,7 +122,7 @@ func TestSaveConfigToFile_SkipsImplicitETH(t *testing.T) {
 // stanzas cause LoadConfigFromFile to fail, so misconfiguration is surfaced
 // immediately rather than silently dropping tokens.
 func TestLoadConfigFromFile_RejectsMalformedTokens(t *testing.T) {
-	// Minimal valid skeleton — MustGetString on these keys panics if missing.
+	// Minimal valid skeleton with all required properties.
 	base := "keyP521=\n" +
 		"keySecp256k1=\n" +
 		"rpcUrl=http://localhost:8545\n" +
@@ -173,6 +173,27 @@ func TestLoadConfigFromFile_RejectsMalformedTokens(t *testing.T) {
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "error loading token registry")
 			assert.Contains(t, err.Error(), tc.wantMsg)
+		})
+	}
+}
+
+func TestLoadConfigRequiredProperties(t *testing.T) {
+	const skeleton = "keySecp256k1=\nkeyP521=\nrpcUrl=\nProcessorAddress=\nTeeAuthenticatorAddress=\n"
+	conf := filepath.Join(t.TempDir(), "wallet.conf")
+	require.NoError(t, os.WriteFile(conf, []byte(skeleton), 0o600))
+	cfg, err := LoadConfigFromFile(conf)
+	require.NoError(t, err)
+	require.Nil(t, cfg.KeySecp)
+	require.Nil(t, cfg.KeyP521)
+	require.Empty(t, cfg.RpcUrl)
+
+	for _, name := range []string{"keySecp256k1", "keyP521", "rpcUrl", "ProcessorAddress", "TeeAuthenticatorAddress"} {
+		t.Run(name, func(t *testing.T) {
+			body := strings.Replace(skeleton, name+"=\n", "", 1)
+			require.NoError(t, os.WriteFile(conf, []byte(body), 0o600))
+			cfg, err := LoadConfigFromFile(conf)
+			require.Nil(t, cfg)
+			require.EqualError(t, err, "missing required configuration property \""+name+"\"")
 		})
 	}
 }
