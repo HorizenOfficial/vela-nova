@@ -80,13 +80,17 @@ func (c *RequestReportCommand) Exec(ctx context.Context) (common.RequestIdType, 
 
 	fmt.Println("Waiting for confirmation from Vela")
 	if err := c.WaitForRequestCompleted(requestID, ctx); err != nil {
-		if errors.Is(err, app.ErrPollingTimeout) {
-			return requestID, fmt.Errorf("report request submitted but not confirmed: %w. Report id: %d_%s", err, c.Config.ApplicationID, requestID)
-		}
-		return requestID, fmt.Errorf("Deanonymization request failed: %w", err)
+		return requestID, reportConfirmationError(c.Config.ApplicationID, requestID, err)
 	}
 	fmt.Printf("Deanonymization request completed successfully. Report id: %d_%s\n", c.Config.ApplicationID, requestID)
 	return requestID, nil
+}
+
+func reportConfirmationError(appID common.ApplicationIdType, requestID common.RequestIdType, err error) error {
+	if errors.Is(err, app.ErrPollingTimeout) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("report request submitted but not confirmed: %w. Report id: %d_%s", err, appID, requestID)
+	}
+	return fmt.Errorf("Deanonymization request failed: %w", err)
 }
 
 func (c *RequestReportCommand) Command() *cobra.Command {
