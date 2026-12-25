@@ -77,6 +77,10 @@ func (c *PrivateTransferCommand) Exec(ctx context.Context) error {
 		return fmt.Errorf("invalid token address: %w", err)
 	}
 
+	if err := c.RequireSubgraph(); err != nil {
+		return err
+	}
+
 	payload := runtimeapp.PayloadInstructions{
 		Type: "transfer",
 		Transfer: &runtimeapp.TransferInstruction{

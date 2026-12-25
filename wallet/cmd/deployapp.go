@@ -134,6 +134,10 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 		}
 	}
 
+	if err := c.RequireSubgraph(); err != nil {
+		return err
+	}
+
 	localSHABytes := sha256.Sum256(wasmBytes)
 	localSHA := hex.EncodeToString(localSHABytes[:])
 	expectedArtifactID := "sha256:" + localSHA

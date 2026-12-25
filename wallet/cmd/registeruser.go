@@ -34,6 +34,10 @@ func (c *RegisterUserCommand) Exec(ctx context.Context) error {
 		return fmt.Errorf("invalid max fee amount: %w", err)
 	}
 
+	if err := c.RequireSubgraph(); err != nil {
+		return err
+	}
+
 	if err := c.InitChainClient(ctx); err != nil {
 		return fmt.Errorf("connecting to rpc node: %w", err)
 	}

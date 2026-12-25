@@ -240,10 +240,8 @@ func LoadConfigFromFile(confFileName string) (*Config, error) {
 		rpcUrl := config.MustGetString("rpcUrl")
 		authorityURL := config.GetString("AuthorityServiceURL", "")
 		subgraphURL := config.GetString("SubgraphURL", "")
-		if subgraphURL != "" {
-			if _, err := url.ParseRequestURI(subgraphURL); err != nil {
-				return nil, fmt.Errorf("subgraph url is not valid: %w", err)
-			}
+		if err := validateSubgraphURL(subgraphURL); err != nil {
+			return nil, err
 		}
 
 		var processorEndpointAddress ethCommon.Address
@@ -338,6 +336,29 @@ func (c *ChainCommand) RequireApplicationID() error {
 		return fmt.Errorf("ApplicationID is not configured: run deployapp first or set ApplicationID in wallet.conf")
 	}
 	return nil
+}
+
+// A request URI can be a relative path, but the subgraph client needs an
+// absolute HTTP endpoint. An empty URL is valid for commands that do not poll.
+func validateSubgraphURL(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.ParseRequestURI(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return fmt.Errorf("SubgraphURL must be an absolute HTTP or HTTPS URL with a host")
+	}
+	return nil
+}
+
+// RequireSubgraph checks that a command can wait for confirmation before
+// it submits a request. Callers may inject a client without a configured URL.
+func (c *ChainCommand) RequireSubgraph() error {
+	if c.SubgraphClient == nil {
+		return fmt.Errorf("SubgraphURL is not configured: set it in wallet.conf to track request confirmation")
+	}
+	// Programmatic callers can supply a Config without loading wallet.conf.
+	return validateSubgraphURL(c.Config.SubgraphURL)
 }
 
 func (c *ChainCommand) CloseClient() error {

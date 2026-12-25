@@ -67,6 +67,10 @@ func (c *RequestReportCommand) Exec(ctx context.Context) (common.RequestIdType, 
 	}
 
 	payload := runtimeapp.PayloadInstructions{Deanonymize: &deanonInstruction}
+	if err := c.RequireSubgraph(); err != nil {
+		return common.RequestIdType{}, err
+	}
+
 	encryptedPayload, err := c.EncryptPayload(&payload, ctx)
 	if err != nil {
 		return common.RequestIdType{}, fmt.Errorf("encrypting deanonymization payload: %w", err)
