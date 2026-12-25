@@ -49,7 +49,7 @@ func (c *WithdrawCommand) Exec(ctx context.Context) error {
 		return fmt.Errorf("invalid max fee amount: %w", err)
 	}
 
-	receiver, err := app.ValidateAndChecksumAddress(c.receiver)
+	receiver, err := parseReceiver(c.receiver)
 	if err != nil {
 		return fmt.Errorf("invalid receiver address: %w", err)
 	}
