@@ -2,19 +2,27 @@ package cmd
 
 import (
 	"context"
+	"math/big"
 	"testing"
 
 	"github.com/HorizenOfficial/vela-nova/wallet/app"
 	"github.com/magiconair/properties"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 )
 
-func TestInvalidTokenAmountBeforeRPC(t *testing.T) {
-	const to = "0x1111111111111111111111111111111111111111"
+func amountTestRegistry(t *testing.T) *app.TokenRegistry {
+	t.Helper()
 	props, err := properties.LoadString("token.USDC.address=0x2222222222222222222222222222222222222222\ntoken.USDC.decimals=6\n")
 	require.NoError(t, err)
 	tokens, err := app.LoadTokenRegistry(props)
 	require.NoError(t, err)
+	return tokens
+}
+
+func TestInvalidTokenAmountBeforeRPC(t *testing.T) {
+	const to = "0x1111111111111111111111111111111111111111"
+	tokens := amountTestRegistry(t)
 	// No RPC endpoint is configured. Each command must fail during parsing.
 	cfg := &app.Config{ApplicationID: 1, Tokens: tokens}
 	deposit := NewDepositCommand(cfg, nil)
@@ -32,5 +40,53 @@ func TestInvalidTokenAmountBeforeRPC(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			require.ErrorContains(t, exec(context.Background()), "invalid amount: expected an unsigned decimal")
 		})
+	}
+}
+
+func TestAssetAmountUint256Boundary(t *testing.T) {
+	tokens := amountTestRegistry(t)
+	limit := new(big.Int).Lsh(big.NewInt(1), 256)
+	max := new(big.Int).Sub(limit, big.NewInt(1))
+	for _, symbol := range []string{"ETH", "USDC"} {
+		t.Run(symbol, func(t *testing.T) {
+			info, err := tokens.ResolveToken(symbol)
+			require.NoError(t, err)
+			for _, want := range []*big.Int{big.NewInt(0), max} {
+				input := app.FormatTokenAmount(want, info.Decimals, "")
+				if symbol == "ETH" {
+					input += " ETH"
+				}
+				got, err := parseAssetAmount(tokens, info, input)
+				require.NoError(t, err)
+				require.Zero(t, want.Cmp(got))
+			}
+		})
+	}
+}
+
+func TestAssetAmountOverflowBeforeRPC(t *testing.T) {
+	cfg := &app.Config{ApplicationID: 1, Tokens: amountTestRegistry(t)}
+	limit := new(big.Int).Lsh(big.NewInt(1), 256)
+	for _, raw := range []*big.Int{limit, new(big.Int).Add(limit, big.NewInt(1))} {
+		for token, value := range map[string]string{
+			"ETH":  raw.String() + " wei",
+			"USDC": app.FormatTokenAmount(raw, 6, ""),
+		} {
+			for _, cmd := range []*cobra.Command{
+				NewDepositCommand(cfg, nil).Command(),
+				NewPrivateTransferCommand(cfg, nil).Command(),
+				NewWithdrawCommand(cfg, nil).Command(),
+			} {
+				t.Run(cmd.Name()+"/"+token+"/"+value, func(t *testing.T) {
+					args := []string{"--token", token, "--amount", value}
+					if cmd.Name() != "deposit" {
+						args = append(args, "--to", "0x1111111111111111111111111111111111111111")
+					}
+					cmd.SetArgs(args)
+					cmd.SilenceErrors = true
+					require.ErrorContains(t, cmd.Execute(), "invalid amount: value exceeds uint256 range")
+				})
+			}
+		}
 	}
 }
