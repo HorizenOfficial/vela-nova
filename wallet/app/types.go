@@ -300,6 +300,8 @@ type ChainCommand struct {
 	*AppCommand
 	BlockchainClient blockchain.Client
 	SubgraphClient   subgraph.Client
+	// Only clients created by InitChainClient should be discarded on close.
+	ownedClient *blockchain.BlockChainClient
 }
 
 func NewChainCommand(config *Config, blockchainClient blockchain.Client) *ChainCommand {
@@ -317,16 +319,15 @@ func NewChainCommand(config *Config, blockchainClient blockchain.Client) *ChainC
 
 func (c *ChainCommand) InitChainClient(ctx context.Context) error {
 	if c.BlockchainClient == nil {
-		//create blockchain client
-		// Check that required config fields are set
 		if c.Config.ProcessorEndpointAddress == nil || c.Config.TeeAuthenticatorAddress == nil || c.Config.KeySecp == nil || c.Config.RpcUrl == "" {
 			return fmt.Errorf("missing required configuration fields to create blockchain client")
 		}
-		c.BlockchainClient = blockchain.NewBlockChainClient(*c.Config.ProcessorEndpointAddress, *c.Config.TeeAuthenticatorAddress, c.Config.RpcUrl, c.Config.KeySecp)
-		err := c.BlockchainClient.Connect(ctx)
-		if err != nil {
+		client := blockchain.NewBlockChainClient(*c.Config.ProcessorEndpointAddress, *c.Config.TeeAuthenticatorAddress, c.Config.RpcUrl, c.Config.KeySecp)
+		if err := client.Connect(ctx); err != nil {
 			return err
 		}
+		c.BlockchainClient = client
+		c.ownedClient = client
 	}
 	return nil
 }
@@ -344,7 +345,12 @@ func (c *ChainCommand) CloseClient() error {
 	if c.BlockchainClient == nil {
 		return fmt.Errorf("client not initialized")
 	}
-	return c.BlockchainClient.Close()
+	err := c.BlockchainClient.Close()
+	if c.BlockchainClient == c.ownedClient {
+		c.BlockchainClient = nil
+		c.ownedClient = nil
+	}
+	return err
 }
 
 func (c *ChainCommand) WaitForRequestCompleted(requestID common.RequestIdType, ctx context.Context) error {
