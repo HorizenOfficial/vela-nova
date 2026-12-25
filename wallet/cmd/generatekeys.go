@@ -21,6 +21,7 @@ func NewGenerateKeysCommand() *GenerateKeysCommand {
 func (c *GenerateKeysCommand) Command() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "generatekeys",
+		Args:  cobra.NoArgs,
 		Short: `generate new private keys and print them on the terminal`,
 		Long:  `generate new private keys and print them on the terminal`,
 		Run: func(cmd *cobra.Command, args []string) {

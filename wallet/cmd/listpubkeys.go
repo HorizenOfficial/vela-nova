@@ -21,6 +21,7 @@ func NewListPubKeysCommand(config *app.Config) *ListPubKeysCommand {
 func (c *ListPubKeysCommand) Command() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "listpubkeys",
+		Args:  cobra.NoArgs,
 		Short: `list public keys loaded from local configuration`,
 		Long:  `list public keys loaded from local configuration`,
 		Run: func(cmd *cobra.Command, args []string) {

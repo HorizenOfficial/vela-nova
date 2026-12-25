@@ -25,6 +25,7 @@ func NewDecryptReportCommand(config *app.Config, blockchainClient blockchain.Cli
 
 func (c *DecryptReportCommand) Command() *cobra.Command {
 	cmd := &cobra.Command{
+		Args:  cobra.NoArgs,
 		Use:   "decryptreport",
 		Short: `decrypt a deanonymization report specifying file that contains it`,
 		Long:  `decrypt a deanonymization report specifying file that contains it`,
