@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"math"
 	"math/big"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -679,6 +677,8 @@ func TestWasmtimeRuntime_InsufficientFunds(t *testing.T) {
 }
 
 func TestWasmtimeRuntime_LargePayload(t *testing.T) {
+	wasmBytes := readWasm(t)
+
 	runtime := wasm.NewWasmtimeRuntime(newTestLogger(), 0)
 	defer runtime.Close()
 
@@ -690,10 +690,6 @@ func TestWasmtimeRuntime_LargePayload(t *testing.T) {
 	for i := range largePayload {
 		largePayload[i] = byte(i % 256)
 	}
-
-	wasmPath := filepath.Join("build", "payment_app.wasm")
-	wasmBytes, err := os.ReadFile(wasmPath)
-	require.NoError(t, err)
 
 	state, fuel, err := runtime.Deploy(ctx, appId, nil, wasmBytes)
 	require.NoError(t, err)
