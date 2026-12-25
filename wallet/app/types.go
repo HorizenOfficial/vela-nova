@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"os"
 	"strconv"
@@ -212,6 +214,29 @@ func SaveConfigToFile(cfg *Config, path string) error {
 	return os.WriteFile(path, []byte(content), 0o644)
 }
 
+func pollingSeconds(config *properties.Properties, key string, fallback int64) (int64, error) {
+	value := strings.TrimSpace(config.GetString(key, ""))
+	if value == "" {
+		return fallback, nil
+	}
+	seconds, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be an integer number of seconds", key)
+	}
+	return seconds, nil
+}
+
+func (cfg *Config) validatePolling() error {
+	const maxSeconds = math.MaxInt64 / int64(time.Second)
+	if cfg.BlockchainPollingInterval <= 0 || cfg.BlockchainPollingInterval > maxSeconds {
+		return fmt.Errorf("BlockchainPollingInterval must be between 1 and %d seconds", maxSeconds)
+	}
+	if cfg.BlockchainPollingTimeout <= 0 || cfg.BlockchainPollingTimeout > maxSeconds {
+		return fmt.Errorf("BlockchainPollingTimeout must be between 1 and %d seconds", maxSeconds)
+	}
+	return nil
+}
+
 func LoadConfigFromFile(confFileName string) (*Config, error) {
 	if !fileExists(confFileName) {
 		return nil, fmt.Errorf("config file %s not found", confFileName)
@@ -277,7 +302,15 @@ func LoadConfigFromFile(confFileName string) (*Config, error) {
 			return nil, fmt.Errorf("error loading token registry: %w", err)
 		}
 
-		return &Config{
+		interval, err := pollingSeconds(config, "BlockchainPollingInterval", 2)
+		if err != nil {
+			return nil, err
+		}
+		timeout, err := pollingSeconds(config, "BlockchainPollingTimeout", 60)
+		if err != nil {
+			return nil, err
+		}
+		cfg := &Config{
 			KeySecp:                   keySecp,
 			KeyP521:                   keyP521,
 			RpcUrl:                    rpcUrl,
@@ -286,11 +319,15 @@ func LoadConfigFromFile(confFileName string) (*Config, error) {
 			AuthorityServiceURL:       authorityURL,
 			SubgraphURL:               subgraphURL,
 			ApplicationID:             applicationID,
-			BlockchainPollingInterval: config.GetInt64("BlockchainPollingInterval", 2),
-			BlockchainPollingTimeout:  config.GetInt64("BlockchainPollingTimeout", 60),
+			BlockchainPollingInterval: interval,
+			BlockchainPollingTimeout:  timeout,
 			PrivateBalanceScanDepth:   int(config.GetInt64("PrivateBalanceScanDepth", 200)),
 			Tokens:                    tokenRegistry,
-		}, nil
+		}
+		if err := cfg.validatePolling(); err != nil {
+			return nil, err
+		}
+		return cfg, nil
 
 	}
 
@@ -348,83 +385,98 @@ func (c *ChainCommand) CloseClient() error {
 }
 
 func (c *ChainCommand) WaitForRequestCompleted(requestID common.RequestIdType, ctx context.Context) error {
-
-	ticker := time.NewTicker(time.Duration(c.Config.BlockchainPollingInterval) * time.Second)
-	defer ticker.Stop()
-
-	timeoutCh := time.After(time.Duration(c.Config.BlockchainPollingTimeout) * time.Second)
-
-	for {
-		select {
-		case <-ticker.C:
-			if c.SubgraphClient == nil {
-				return fmt.Errorf("subgraph client not initialized")
-			}
-			result, err := c.SubgraphClient.GetRequestCompletedByID(ctx, requestID)
-			if err != nil {
-				fmt.Printf("Error getting request completion event: %v. Retrying\n", err)
-				continue
-			}
-			if result == nil {
-				fmt.Println("Waiting for confirmation from Vela...")
-				continue
-			}
-			if result.Status != common.RequestResultOK {
-				failureMsg := result.ErrorMessage
-				if failureMsg == "" {
-					failureMsg = "request failed"
-				}
-				return fmt.Errorf("%s (code %d)", failureMsg, result.ErrorCode)
-			}
-			fmt.Println("Request completed successfully")
-			return nil
-
-		case <-timeoutCh:
-			fmt.Println("Timeout expired while waiting for confirmation from Vela")
-			return fmt.Errorf("%w while waiting for confirmation from Vela", ErrPollingTimeout)
-		}
-	}
-
+	return c.waitForCompletion(ctx, requestID, false)
 }
 
 func (c *ChainCommand) WaitForDeployRequestCompleted(requestID common.RequestIdType, ctx context.Context) error {
+	return c.waitForCompletion(ctx, requestID, true)
+}
 
+// Keep both the standard context error and a caller-supplied cause so
+// commands can distinguish interrupted confirmation from a rejected request.
+func callerContextError(ctx context.Context) error {
+	err := ctx.Err()
+	if err == nil {
+		return nil
+	}
+	cause := context.Cause(ctx)
+	if errors.Is(cause, err) {
+		return cause
+	}
+	return fmt.Errorf("%w: %w", err, cause)
+}
+
+func (c *ChainCommand) waitForCompletion(ctx context.Context, requestID common.RequestIdType, deploy bool) error {
+	if err := callerContextError(ctx); err != nil {
+		return err
+	}
+	// In-process callers can supply a Config without reading wallet.conf.
+	if err := c.Config.validatePolling(); err != nil {
+		return err
+	}
+	if c.SubgraphClient == nil {
+		return fmt.Errorf("subgraph client not initialized")
+	}
+
+	fetch := c.SubgraphClient.GetRequestCompletedByID
+	prefix := ""
+	if deploy {
+		fetch = c.SubgraphClient.GetDeployRequestCompletedByID
+		prefix = "deploy "
+	}
+
+	// Bound lookups as well as the wait between attempts. Only the wallet's
+	// own deadline should be treated as ErrPollingTimeout by deployapp.
+	timeoutErr := fmt.Errorf("%w while waiting for %sconfirmation from Vela", ErrPollingTimeout, prefix)
+	pollCtx, cancel := context.WithTimeoutCause(ctx, time.Duration(c.Config.BlockchainPollingTimeout)*time.Second, timeoutErr)
+	defer cancel()
+	pollError := func() error {
+		if context.Cause(pollCtx) == timeoutErr {
+			fmt.Printf("Timeout expired while waiting for %sconfirmation from Vela\n", prefix)
+			return timeoutErr
+		}
+		return callerContextError(pollCtx)
+	}
 	ticker := time.NewTicker(time.Duration(c.Config.BlockchainPollingInterval) * time.Second)
 	defer ticker.Stop()
 
-	timeoutCh := time.After(time.Duration(c.Config.BlockchainPollingTimeout) * time.Second)
-
 	for {
 		select {
+		case <-pollCtx.Done():
+			return pollError()
 		case <-ticker.C:
-			if c.SubgraphClient == nil {
-				return fmt.Errorf("subgraph client not initialized")
-			}
-			result, err := c.SubgraphClient.GetDeployRequestCompletedByID(ctx, requestID)
-			if err != nil {
-				fmt.Printf("Error getting deploy request completion event: %v. Retrying\n", err)
-				continue
-			}
-			if result == nil {
-				fmt.Println("Waiting for deploy confirmation from Vela...")
-				continue
-			}
-			if result.Status != common.RequestResultOK {
-				failureMsg := result.ErrorMessage
-				if failureMsg == "" {
-					failureMsg = "deploy request failed"
-				}
-				return fmt.Errorf("%s (code %d)", failureMsg, result.ErrorCode)
-			}
-			fmt.Println("Deploy request completed successfully")
-			return nil
-
-		case <-timeoutCh:
-			fmt.Println("Timeout expired while waiting for deploy confirmation from Vela")
-			return fmt.Errorf("%w while waiting for deploy confirmation from Vela", ErrPollingTimeout)
 		}
+		if pollCtx.Err() != nil {
+			return pollError()
+		}
+		result, err := fetch(pollCtx, requestID)
+		// An explicit rejection is conclusive even if the caller stopped
+		// waiting while the lookup was in flight.
+		if err == nil && result != nil && result.Status != common.RequestResultOK {
+			failureMsg := result.ErrorMessage
+			if failureMsg == "" {
+				failureMsg = prefix + "request failed"
+			}
+			return fmt.Errorf("%s (code %d)", failureMsg, result.ErrorCode)
+		}
+		if pollCtx.Err() != nil {
+			return pollError()
+		}
+		if err != nil {
+			fmt.Printf("Error getting %srequest completion event: %v. Retrying\n", prefix, err)
+			continue
+		}
+		if result == nil {
+			fmt.Printf("Waiting for %sconfirmation from Vela...\n", prefix)
+			continue
+		}
+		if deploy {
+			fmt.Println("Deploy request completed successfully")
+		} else {
+			fmt.Println("Request completed successfully")
+		}
+		return nil
 	}
-
 }
 
 // EncryptPayload encrypts the given payload using ECIES with the TEE public key retrieved from the blockchain client.
