@@ -176,31 +176,41 @@ func (c *DeployAppCommand) Exec(ctx context.Context) error {
 	fmt.Fprintln(c.out, "Waiting for deploy confirmation from Vela")
 	waitErr := c.WaitForDeployRequestCompleted(requestID, ctx)
 
-	if waitErr != nil && !errors.Is(waitErr, app.ErrPollingTimeout) {
-		// Explicit failure from the executor (e.g., invalid WASM, already deployed).
-		// The application was NOT registered on-chain — do not persist the ApplicationID.
+	return c.finishDeployment(appID, requestID, triggerAddr, waitErr)
+}
+
+func (c *DeployAppCommand) finishDeployment(appID common.ApplicationIdType, requestID common.RequestIdType, triggerAddr ethCommon.Address, waitErr error) error {
+	interrupted := errors.Is(waitErr, context.Canceled) || errors.Is(waitErr, context.DeadlineExceeded)
+	if waitErr != nil && !interrupted && !errors.Is(waitErr, app.ErrPollingTimeout) {
 		return fmt.Errorf("deploy app failed: %w", waitErr)
 	}
 
-	// A timeout leaves the deployment outcome unknown. Try to persist the
-	// assigned ID, but don't let a failed save hide the submitted request.
-	saveErr := app.SaveApplicationID(c.confFile, appID)
-	if saveErr != nil {
-		saveErr = fmt.Errorf("failed to save ApplicationID to %s: %w", c.confFile, saveErr)
-	} else {
-		fmt.Fprintf(c.out, "ApplicationID=%d saved to %s\n", appID, c.confFile)
+	// Keep the current wallet selection when the caller stopped waiting.
+	// On success or a wallet polling timeout, retain the existing save policy.
+	var saveErr error
+	if !interrupted {
+		saveErr = app.SaveApplicationID(c.confFile, appID)
+		if saveErr != nil {
+			saveErr = fmt.Errorf("failed to save ApplicationID to %s: %w", c.confFile, saveErr)
+		} else {
+			fmt.Fprintf(c.out, "ApplicationID=%d saved to %s\n", appID, c.confFile)
+		}
 	}
 
+	withTrigger := triggerAddr != (ethCommon.Address{})
 	if waitErr != nil {
+		reason := "timed out"
 		details := fmt.Sprintf("ApplicationID %d", appID)
-		if saveErr == nil {
+		if interrupted {
+			reason = "interrupted"
+		} else if saveErr == nil {
 			details += " saved to " + c.confFile
 		}
 		if withTrigger {
 			details += fmt.Sprintf("; trigger %s stays registered only if the deploy succeeds", triggerAddr.Hex())
 		}
-		waitErr = fmt.Errorf("deploy confirmation timed out (%s): %w. Request ID: %s. Check its status before retrying",
-			details, waitErr, requestID)
+		waitErr = fmt.Errorf("deploy confirmation %s (%s): %w. Request ID: %s. Check its status before retrying",
+			reason, details, waitErr, requestID)
 	}
 	if waitErr != nil || saveErr != nil {
 		return errors.Join(waitErr, saveErr)
