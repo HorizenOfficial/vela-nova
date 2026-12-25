@@ -110,6 +110,9 @@ func (c *RequestReportCommand) Command() *cobra.Command {
 			if len(args) != 0 {
 				return fmt.Errorf("requestreport takes no positional arguments. Use --report-type balances or --report-type tx_history")
 			}
+			if c.reportType == "" && cmd.Flags().Changed("report-type") {
+				return fmt.Errorf("--report-type must not be empty. Use balances or tx_history")
+			}
 			// A balances report covers all accounts even if a filter is supplied.
 			if c.reportType == "" || c.reportType == "balances" {
 				for _, name := range []string{"address", "from-timestamp", "to-timestamp"} {

@@ -76,6 +76,8 @@ func TestRequestReportRejectsAmbiguousArguments(t *testing.T) {
 		args []string
 		want string
 	}{
+		{"empty type", []string{"--report-type="}, "--report-type must not be empty"},
+		{"empty argument", []string{"--report-type", ""}, "--report-type must not be empty"},
 		{"positional type", []string{"tx_history", "--address", address}, "--report-type"},
 		{"extra argument", []string{"--report-type", "tx_history", "--address", address, "extra"}, "positional"},
 		{"default with address", []string{"--address", address}, "--address requires --report-type tx_history"},
