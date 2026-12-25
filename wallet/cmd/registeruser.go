@@ -63,7 +63,7 @@ func (c *RegisterUserCommand) Exec(ctx context.Context) error {
 
 	fmt.Println("Waiting for confirmation from Vela")
 	if err := c.WaitForRequestCompleted(requestID, ctx); err != nil {
-		return fmt.Errorf("Register user failed: %w", err)
+		return confirmationError("Register user", requestID, err)
 	}
 	fmt.Println("Public key registered successfully")
 	return nil
