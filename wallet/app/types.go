@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/url"
@@ -391,8 +392,22 @@ func (c *ChainCommand) WaitForDeployRequestCompleted(requestID common.RequestIdT
 	return c.waitForCompletion(ctx, requestID, true)
 }
 
+// Keep both the standard context error and a caller-supplied cause so
+// commands can distinguish interrupted confirmation from a rejected request.
+func callerContextError(ctx context.Context) error {
+	err := ctx.Err()
+	if err == nil {
+		return nil
+	}
+	cause := context.Cause(ctx)
+	if errors.Is(cause, err) {
+		return cause
+	}
+	return fmt.Errorf("%w: %w", err, cause)
+}
+
 func (c *ChainCommand) waitForCompletion(ctx context.Context, requestID common.RequestIdType, deploy bool) error {
-	if err := ctx.Err(); err != nil {
+	if err := callerContextError(ctx); err != nil {
 		return err
 	}
 	// In-process callers can supply a Config without reading wallet.conf.
@@ -416,11 +431,11 @@ func (c *ChainCommand) waitForCompletion(ctx context.Context, requestID common.R
 	pollCtx, cancel := context.WithTimeoutCause(ctx, time.Duration(c.Config.BlockchainPollingTimeout)*time.Second, timeoutErr)
 	defer cancel()
 	pollError := func() error {
-		cause := context.Cause(pollCtx)
-		if cause == timeoutErr {
+		if context.Cause(pollCtx) == timeoutErr {
 			fmt.Printf("Timeout expired while waiting for %sconfirmation from Vela\n", prefix)
+			return timeoutErr
 		}
-		return cause
+		return callerContextError(pollCtx)
 	}
 	ticker := time.NewTicker(time.Duration(c.Config.BlockchainPollingInterval) * time.Second)
 	defer ticker.Stop()
@@ -435,6 +450,15 @@ func (c *ChainCommand) waitForCompletion(ctx context.Context, requestID common.R
 			return pollError()
 		}
 		result, err := fetch(pollCtx, requestID)
+		// An explicit rejection is conclusive even if the caller stopped
+		// waiting while the lookup was in flight.
+		if err == nil && result != nil && result.Status != common.RequestResultOK {
+			failureMsg := result.ErrorMessage
+			if failureMsg == "" {
+				failureMsg = prefix + "request failed"
+			}
+			return fmt.Errorf("%s (code %d)", failureMsg, result.ErrorCode)
+		}
 		if pollCtx.Err() != nil {
 			return pollError()
 		}
@@ -445,13 +469,6 @@ func (c *ChainCommand) waitForCompletion(ctx context.Context, requestID common.R
 		if result == nil {
 			fmt.Printf("Waiting for %sconfirmation from Vela...\n", prefix)
 			continue
-		}
-		if result.Status != common.RequestResultOK {
-			failureMsg := result.ErrorMessage
-			if failureMsg == "" {
-				failureMsg = prefix + "request failed"
-			}
-			return fmt.Errorf("%s (code %d)", failureMsg, result.ErrorCode)
 		}
 		if deploy {
 			fmt.Println("Deploy request completed successfully")

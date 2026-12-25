@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -46,7 +47,7 @@ type cancelingSubgraph struct {
 
 func (s cancelingSubgraph) GetRequestCompletedByID(context.Context, common.RequestIdType) (*subgraph.RequestCompleted, error) {
 	s.cancel()
-	return &subgraph.RequestCompleted{Status: common.RequestResultOK}, nil
+	return s.Result, s.Err
 }
 
 func (s cancelingSubgraph) GetDeployRequestCompletedByID(ctx context.Context, id common.RequestIdType) (*subgraph.RequestCompleted, error) {
@@ -75,18 +76,68 @@ func TestPollingWait(t *testing.T) {
 
 			ctx, cancel = context.WithCancel(t.Context())
 			defer cancel()
-			c.SubgraphClient = cancelingSubgraph{cancel: cancel}
+			c.SubgraphClient = cancelingSubgraph{
+				StubSubgraphClient: testutil.StubSubgraphClient{Result: &subgraph.RequestCompleted{Status: common.RequestResultOK}},
+				cancel:             cancel,
+			}
 			require.ErrorIs(t, wait(c, id, ctx), context.Canceled)
 
 			cfg.BlockchainPollingTimeout = 1
 			cfg.BlockchainPollingInterval = 2
-			require.ErrorIs(t, wait(c, id, t.Context()), app.ErrPollingTimeout)
+			timeoutErr := wait(c, id, t.Context())
+			require.ErrorIs(t, timeoutErr, app.ErrPollingTimeout)
+			require.NotErrorIs(t, timeoutErr, context.DeadlineExceeded)
 
 			cfg.BlockchainPollingInterval = 0
 			require.ErrorContains(t, wait(c, id, t.Context()), "BlockchainPollingInterval")
 			cfg.BlockchainPollingInterval = 1
 			cfg.BlockchainPollingTimeout = -1
 			require.ErrorContains(t, wait(c, id, t.Context()), "BlockchainPollingTimeout")
+		})
+	}
+}
+
+func TestPollingCallerCancellation(t *testing.T) {
+	for name, wait := range map[string]func(*app.ChainCommand, common.RequestIdType, context.Context) error{
+		"request": (*app.ChainCommand).WaitForRequestCompleted,
+		"deploy":  (*app.ChainCommand).WaitForDeployRequestCompleted,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := app.NewChainCommand(&app.Config{BlockchainPollingInterval: 1, BlockchainPollingTimeout: 10}, nil)
+			var id common.RequestIdType
+			cause := errors.New("caller stopped waiting")
+			for _, stage := range []string{"before polling", "during lookup", "deadline"} {
+				t.Run(stage, func(t *testing.T) {
+					ctx, cancel := context.WithCancelCause(t.Context())
+					defer cancel(nil)
+					c.SubgraphClient = cancelingSubgraph{cancel: func() { cancel(cause) }}
+					want := context.Canceled
+					parent := ctx
+					switch stage {
+					case "before polling":
+						cancel(cause)
+					case "deadline":
+						short, stop := context.WithTimeoutCause(ctx, 30*time.Millisecond, cause)
+						defer stop()
+						parent, want = short, context.DeadlineExceeded
+					}
+					err := wait(c, id, parent)
+					require.ErrorIs(t, err, want)
+					require.ErrorIs(t, err, cause)
+					require.NotErrorIs(t, err, app.ErrPollingTimeout)
+				})
+			}
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			c.SubgraphClient = cancelingSubgraph{
+				StubSubgraphClient: testutil.StubSubgraphClient{Result: &subgraph.RequestCompleted{
+					Status: common.RequestResultFailed, ErrorCode: 2, ErrorMessage: "rejected",
+				}},
+				cancel: cancel,
+			}
+			require.EqualError(t, wait(c, id, ctx), "rejected (code 2)")
 		})
 	}
 }
