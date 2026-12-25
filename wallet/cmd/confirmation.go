@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -8,9 +9,9 @@ import (
 	"github.com/HorizenOfficial/vela/pkg/common"
 )
 
-// A polling timeout leaves the outcome of an already submitted request unknown.
+// An interrupted wait leaves the outcome of the submitted request unknown.
 func confirmationError(operation string, requestID common.RequestIdType, err error) error {
-	if errors.Is(err, app.ErrPollingTimeout) {
+	if errors.Is(err, app.ErrPollingTimeout) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return fmt.Errorf("%s: request submitted but not confirmed (%w). Request ID: %s. Check its status before retrying", operation, err, requestID)
 	}
 	return fmt.Errorf("%s failed: %w", operation, err)
