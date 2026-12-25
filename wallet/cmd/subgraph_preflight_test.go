@@ -116,3 +116,29 @@ func TestSubgraphPreflightDeployApp(t *testing.T) {
 	assert.Empty(t, chain.deployPayload, "unexpected deploy request")
 	require.ErrorContains(t, err, "SubgraphURL")
 }
+
+func TestSubgraphURLBeforeSubmission(t *testing.T) {
+	for _, endpoint := range []string{"/graphql", "http:///graphql", "http://:8080/graphql", "ftp://index.invalid/graphql"} {
+		t.Run(endpoint, func(t *testing.T) {
+			cfg := &app.Config{ApplicationID: 7, SubgraphURL: endpoint, BlockchainPollingInterval: 1, BlockchainPollingTimeout: 2}
+			_, err := app.LoadConfigFromFile(testutil.WriteTempConf(t, cfg))
+			assert.ErrorContains(t, err, "SubgraphURL")
+
+			chain := &preflightClient{}
+			cmd := NewDepositCommand(cfg, chain)
+			cmd.depositAmount, cmd.maxFeeValue = "333 wei", "100 wei"
+			assert.ErrorContains(t, cmd.Exec(t.Context()), "SubgraphURL")
+			require.Empty(t, chain.pending)
+		})
+	}
+
+	for _, endpoint := range []string{"", "http://localhost:8000/graphql", "https://example.org/graphql?network=test"} {
+		cfg, err := app.LoadConfigFromFile(testutil.WriteTempConf(t, &app.Config{SubgraphURL: endpoint}))
+		require.NoError(t, err)
+		cmd := NewDepositCommand(cfg, nil)
+		if endpoint == "" {
+			cmd.SubgraphClient = testutil.SubgraphClientOK()
+		}
+		require.NoError(t, cmd.RequireSubgraph())
+	}
+}
