@@ -32,6 +32,12 @@ func NewDownloadReportCommand(config *app.Config, blockchainClient blockchain.Cl
 
 func (c *DownloadReportCommand) Command() *cobra.Command {
 	cmd := &cobra.Command{
+		Args: func(_ *cobra.Command, args []string) error {
+			if len(args) != 0 {
+				return fmt.Errorf("downloadreport accepts no positional arguments. Use --decrypt=false to save the encrypted report")
+			}
+			return nil
+		},
 		Use:   "downloadreport",
 		Short: "download a deanonymization report from the authority service",
 		Long:  "download a deanonymization report from the authority service, optionally decrypting it after download",
@@ -40,7 +46,7 @@ func (c *DownloadReportCommand) Command() *cobra.Command {
 
 	cmd.Flags().StringVar(&c.reportID, "report-id", "", "Report ID to download (hex)")
 	cmd.Flags().StringVar(&c.destPath, "dest", "", "Destination file path (defaults to ./<reportId>)")
-	cmd.Flags().BoolVar(&c.decrypt, "decrypt", true, "If true, decrypts the report and stores only the decrypted version")
+	cmd.Flags().BoolVar(&c.decrypt, "decrypt", true, "Decrypt the report before saving it. Use --decrypt=false to keep it encrypted")
 
 	return cmd
 }

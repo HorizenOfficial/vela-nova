@@ -21,6 +21,7 @@ func NewGetAddressCommand(config *app.Config) *GetAddressCommand {
 func (c *GetAddressCommand) Command() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "getaddress",
+		Args:  cobra.NoArgs,
 		Short: `display Ethereum public address of this wallet`,
 		Long:  `display Ethereum public address of this wallet`,
 		RunE: runWalletCommand(func(context.Context) error {

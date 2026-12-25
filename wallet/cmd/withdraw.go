@@ -101,6 +101,7 @@ func (c *WithdrawCommand) Exec(ctx context.Context) error {
 func (c *WithdrawCommand) Command() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "withdraw",
+		Args:  rejectPositionalTokenArgs,
 		Short: `withdraw funds from the Vela system`,
 		Long:  `withdraw funds from the Vela system and send them to a receiver address`,
 		RunE:  runWalletCommand(c.Exec),

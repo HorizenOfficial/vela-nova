@@ -25,6 +25,7 @@ func (c *GenerateKeysCommand) Command() *cobra.Command {
 func newGenerateKeysCommand(generate func() (string, string, error)) *cobra.Command {
 	return &cobra.Command{
 		Use:   "generatekeys",
+		Args:  cobra.NoArgs,
 		Short: `generate new private keys and print them on the terminal`,
 		Long:  `generate new private keys and print them on the terminal`,
 		RunE: func(cmd *cobra.Command, _ []string) error {

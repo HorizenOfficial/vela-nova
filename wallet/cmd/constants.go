@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 	"math/big"
 
 	velacommon "github.com/HorizenOfficial/vela-common-go/common"
@@ -15,6 +16,13 @@ var ETH_TOKEN = velacommon.ETH_TOKEN
 
 const PROTOCOL_VERSION uint8 = 0
 const BLOCK_BATCH_SIZE = 100000
+
+func rejectPositionalTokenArgs(cmd *cobra.Command, args []string) error {
+	if len(args) != 0 {
+		return fmt.Errorf("%s accepts no positional arguments. Use --token or -k to select a token", cmd.Name())
+	}
+	return nil
+}
 
 // resolveContext returns cmd.Context() when set, falling back to
 // context.Background() otherwise. Cobra leaves c.ctx nil unless the caller

@@ -139,6 +139,7 @@ func (c *GetPublicBalanceCommand) resolveClient(ctx context.Context) (BalanceCli
 func (c *GetPublicBalanceCommand) Command() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "getpublicbalance",
+		Args:  rejectPositionalTokenArgs,
 		Short: `display public balance of this wallet`,
 		Long:  `display public balance of this wallet (ETH or ERC-20 token)`,
 

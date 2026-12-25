@@ -52,6 +52,7 @@ func (c *GetPendingPaymentsCommand) Exec(ctx context.Context) (*big.Int, *app.To
 func (c *GetPendingPaymentsCommand) Command() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "getpendingpayments",
+		Args:  rejectPositionalTokenArgs,
 		Short: `display pending payments for your public address (amounts coming from fee refunds or withdrawals not yet claimed)`,
 		Long:  `display pending payments for this wallet address (amounts coming from fee refunds or withdrawals not yet claimed) on the ProcessorEndpoint contract`,
 		RunE: runWalletCommand(func(ctx context.Context) error {

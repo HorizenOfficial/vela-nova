@@ -73,6 +73,7 @@ func (c *DepositCommand) Exec(ctx context.Context) error {
 func (c *DepositCommand) Command() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "deposit",
+		Args:  rejectPositionalTokenArgs,
 		Short: `deposit funds into the Vela system`,
 		Long:  `deposit funds into the Vela system`,
 		RunE:  runWalletCommand(c.Exec),

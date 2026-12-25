@@ -62,6 +62,7 @@ func (c *ClaimPendingPaymentsCommand) Exec(ctx context.Context) error {
 func (c *ClaimPendingPaymentsCommand) Command() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "claimpendingpayments",
+		Args:  rejectPositionalTokenArgs,
 		Short: `claim pending payments to your public address (amounts coming from fee refunds or withdrawals not yet claimed)`,
 		Long:  `claim pending payments from the ProcessorEndpoint contract to your public address`,
 		RunE:  runWalletCommand(c.Exec),

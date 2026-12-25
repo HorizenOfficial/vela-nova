@@ -72,6 +72,7 @@ func (c *RegisterUserCommand) Exec(ctx context.Context) error {
 func (c *RegisterUserCommand) Command() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "registeruser",
+		Args:  cobra.NoArgs,
 		Short: `register the association [address, encryption key (P521)] of the wallet into the Vela system`,
 		Long:  `register the association [address, encryption key (P521)] of the wallet into the Vela system`,
 		RunE:  runWalletCommand(c.Exec),
