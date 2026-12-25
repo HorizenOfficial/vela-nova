@@ -43,7 +43,7 @@ func (c *PrivateTransferCommand) Exec(ctx context.Context) error {
 		return err
 	}
 
-	to, err := app.ValidateAndChecksumAddress(c.receiver)
+	to, err := parseReceiver(c.receiver)
 	if err != nil {
 		return fmt.Errorf("invalid receiver address: %w", err)
 	}
