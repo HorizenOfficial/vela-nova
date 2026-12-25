@@ -132,6 +132,9 @@ func TestDepositValueUint256Boundary(t *testing.T) {
 	for _, tt := range []struct {
 		name, token, amount, fee, want string
 	}{
+		{"zero token amount", "USDC", "0", "100 wei", "ERC-20 deposit must be greater than zero"},
+		{"fractional zero", "USDC", "0.000000", "0 wei", "ERC-20 deposit must be greater than zero"},
+		{"smallest token unit", "USDC", "0.000001", "0 wei", rpc},
 		{"zero fee", "ETH", maxWei, "0 wei", rpc},
 		{"maximum fee", "ETH", "0 wei", maxWei, rpc},
 		{"exact limit", "ETH", new(big.Int).Sub(max, big.NewInt(1)).String() + " wei", "1 wei", rpc},

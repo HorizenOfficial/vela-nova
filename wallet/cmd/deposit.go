@@ -40,6 +40,10 @@ func (c *DepositCommand) Exec(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("invalid amount: %w", err)
 	}
+	// The endpoint rejects zero ERC-20 deposits even when the fee is positive.
+	if tokenInfo.Address != ETH_TOKEN && amount.Sign() == 0 {
+		return fmt.Errorf("invalid amount: ERC-20 deposit must be greater than zero")
+	}
 
 	maxFeeValue, err := parseWeiAmount(c.maxFeeValue)
 	if err != nil {
