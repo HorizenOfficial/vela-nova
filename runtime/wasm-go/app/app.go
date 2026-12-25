@@ -471,7 +471,8 @@ func ProcessRequest(senderPtr *types.Address, requestType int32, payloadJSON, st
 						continue
 					}
 					if toTs > 0 && tx.Timestamp > toTs {
-						break
+						// Nonces are ordered, but a clock adjustment can move timestamps back.
+						continue
 					}
 					filtered = append(filtered, tx)
 				}
