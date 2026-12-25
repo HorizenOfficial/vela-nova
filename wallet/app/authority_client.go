@@ -11,13 +11,13 @@ import (
 	"strconv"
 	"strings"
 
-	ethCommon "github.com/ethereum/go-ethereum/common"
-	ethCrypto "github.com/ethereum/go-ethereum/crypto"
 	authorityapi "github.com/HorizenOfficial/vela/pkg/authorityservice/api"
 	"github.com/HorizenOfficial/vela/pkg/blockchain"
 	"github.com/HorizenOfficial/vela/pkg/common"
 	cryptotypes "github.com/HorizenOfficial/vela/pkg/common/crypto"
 	"github.com/HorizenOfficial/vela/pkg/crypto"
+	ethCommon "github.com/ethereum/go-ethereum/common"
+	ethCrypto "github.com/ethereum/go-ethereum/crypto"
 )
 
 // AuthorityClient wraps authenticated calls to the authority service (nonce and report retrieval).
@@ -64,22 +64,40 @@ func (c *AuthorityClient) FetchNonce(ctx context.Context) (*authorityapi.NonceRe
 	return &n, nil
 }
 
+// ParseReportID accepts a hex request ID or the <applicationID>_<hex> form
+// printed by requestreport. A prefixed ID must belong to the configured app.
+func ParseReportID(text string, appID common.ApplicationIdType) (common.RequestIdType, error) {
+	if prefix, id, ok := strings.Cut(text, "_"); ok {
+		app, err := strconv.ParseUint(prefix, 10, 64)
+		if err != nil {
+			return common.RequestIdType{}, fmt.Errorf("invalid report id: invalid application id prefix")
+		}
+		if app != uint64(appID) {
+			return common.RequestIdType{}, fmt.Errorf("invalid report id: application id %d does not match configured ApplicationID %d", app, appID)
+		}
+		text = id
+	}
+
+	id, err := authorityapi.ParseRequestID(text)
+	if err != nil {
+		return common.RequestIdType{}, fmt.Errorf("invalid report id: %w", err)
+	}
+	return id, nil
+}
+
 // FetchReport calls POST /getreport and returns the parsed report.
 func (c *AuthorityClient) FetchReport(ctx context.Context, reportIDHex string, nonce *authorityapi.NonceResponse) (*common.DeanonymizationReport, error) {
+	reportID, err := ParseReportID(reportIDHex, c.AppID)
+	if err != nil {
+		return nil, err
+	}
+	return c.FetchReportByID(ctx, reportID, nonce)
+}
+
+// FetchReportByID retrieves a report using an already parsed request ID.
+func (c *AuthorityClient) FetchReportByID(ctx context.Context, reportID common.RequestIdType, nonce *authorityapi.NonceResponse) (*common.DeanonymizationReport, error) {
 	if c.KeySecp == nil {
 		return nil, fmt.Errorf("secp key not configured")
-	}
-
-	// Some UIs prefix the report ID with "<appId>_" (e.g., "1_<hex>"); strip it if present.
-	if parts := strings.SplitN(reportIDHex, "_", 2); len(parts) == 2 {
-		if app, err := strconv.ParseUint(parts[0], 10, 64); err == nil && app == uint64(c.AppID) {
-			reportIDHex = parts[1]
-		}
-	}
-
-	reportID, err := authorityapi.ParseRequestID(reportIDHex)
-	if err != nil {
-		return nil, fmt.Errorf("invalid report id: %w", err)
 	}
 
 	nonceBytes, err := hex.DecodeString(nonce.Nonce)
@@ -99,7 +117,7 @@ func (c *AuthorityClient) FetchReport(ctx context.Context, reportIDHex string, n
 	body := authorityapi.GetReportRequest{
 		ChainID:   c.ChainID,
 		AppID:     uint64(c.AppID),
-		ReportID:  reportIDHex,
+		ReportID:  reportID.String(),
 		Salt:      nonce.Salt,
 		Nonce:     nonce.Nonce,
 		Timestamp: nonce.Timestamp,
@@ -132,7 +150,20 @@ func (c *AuthorityClient) FetchReport(ctx context.Context, reportIDHex string, n
 	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
 		return nil, fmt.Errorf("decoding getreport response: %w", err)
 	}
-	return convertReportResponse(&r)
+	report, err := convertReportResponse(&r)
+	if err != nil {
+		return nil, err
+	}
+	if report.ApplicationID != c.AppID {
+		return nil, fmt.Errorf("unexpected application ID in report: got %d, want %d", report.ApplicationID, c.AppID)
+	}
+	if report.ReportID != reportID {
+		return nil, fmt.Errorf("unexpected request ID in report: got %s, want %s", report.ReportID, reportID)
+	}
+	if len(report.EncryptedReport) == 0 {
+		return nil, fmt.Errorf("missing or empty encryptedReport in response")
+	}
+	return report, nil
 }
 
 // ParseDeanonymizationReport decodes a DeanonymizationReport from JSON bytes.
