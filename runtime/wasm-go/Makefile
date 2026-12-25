@@ -4,7 +4,7 @@ PROD_OUT := production_build/$(APP).wasm
 WAT := $(OUT:.wasm=.wat)
 WAT_PROD := $(PROD_OUT:.wasm=.wat)
 
-SRC := $(shell find . -name '*.go')
+WASM_INPUTS := Makefile go.mod go.sum $(filter-out %_test.go,$(wildcard *.go app/*.go))
 
 .PHONY: all build production_build clean wat production_wat
 
@@ -31,13 +31,13 @@ clean:
 #
 # -gc <string>:  garbage collector to use - none (not working with wasm target), leaking, conservative, custom, precise (default), boehm
 
-$(OUT): $(SRC)
+$(OUT): $(WASM_INPUTS)
 	@mkdir -p $(@D)
 	@echo "Building development WASM module..."
 	tinygo build -o $@ -target=wasi .
 	@ls -lh $@ | awk '{print "Binary size: " $$5}'
 
-$(PROD_OUT): $(SRC)
+$(PROD_OUT): $(WASM_INPUTS)
 	@mkdir -p $(@D)
 	@echo "Building production WASM module..."
 	tinygo build -o $@ -opt=s -no-debug -target=wasi .
