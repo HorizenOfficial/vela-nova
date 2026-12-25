@@ -150,7 +150,20 @@ func (c *AuthorityClient) FetchReportByID(ctx context.Context, reportID common.R
 	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
 		return nil, fmt.Errorf("decoding getreport response: %w", err)
 	}
-	return convertReportResponse(&r)
+	report, err := convertReportResponse(&r)
+	if err != nil {
+		return nil, err
+	}
+	if report.ApplicationID != c.AppID {
+		return nil, fmt.Errorf("unexpected application ID in report: got %d, want %d", report.ApplicationID, c.AppID)
+	}
+	if report.ReportID != reportID {
+		return nil, fmt.Errorf("unexpected request ID in report: got %s, want %s", report.ReportID, reportID)
+	}
+	if len(report.EncryptedReport) == 0 {
+		return nil, fmt.Errorf("missing or empty encryptedReport in response")
+	}
+	return report, nil
 }
 
 // ParseDeanonymizationReport decodes a DeanonymizationReport from JSON bytes.

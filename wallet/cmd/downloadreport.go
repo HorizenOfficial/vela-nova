@@ -68,6 +68,9 @@ func (c *DownloadReportCommand) Exec(ctx context.Context) error {
 	if c.Config.KeySecp == nil {
 		return fmt.Errorf("secp256k1 key not configured")
 	}
+	if c.decrypt && c.Config.KeyP521 == nil {
+		return fmt.Errorf("P521 key not configured: use --decrypt=false to save the encrypted report")
+	}
 	if c.destPath == "" {
 		c.destPath = filepath.Join(".", c.reportID)
 	}
