@@ -93,22 +93,24 @@ The wallet (`wallet/`) constructs `PayloadInstructions` (defined in `app/types.g
 3.  **Update Tests**: Add or update corresponding tests in `wasmtime_runtime_test.go` or `integration_test.go` to reflect your changes.
 4.  **Verify Changes**: Run the test suite to ensure everything is working correctly:
     ```bash
-    go test ./...
+    CI_FLAG='' go test ./...
     ```
 
 ## Testing
 
-To run the tests, use the standard `go test` command:
+Run these commands from `runtime/wasm-go`. Both modes run the root package tests in `wasmtime_runtime_test.go` and `integration_test.go`, so both require Wasmtime.
 
 ```bash
-# Fast suite (skips Wasmtime-dependent tests)
+make build
+
+# Fast suite
 CI_FLAG=true go test -v ./...
 
-# Full suite (includes all Wasmtime integration tests)
-go test -v ./...
+# Full suite, even if the shell already exports CI_FLAG
+CI_FLAG='' go test -v ./...
 ```
 
-Use `CI_FLAG=true` to skip tests that require the Wasmtime runtime or external dependencies (including `system_tests/` and `fullstack_tests/`).
+The tests in `system_tests/` and `fullstack_tests/` skip whenever `CI_FLAG` is nonempty. Even `CI_FLAG=false` triggers the skip. An empty value enables these tests for the full run.
 
 ### Test Files Overview
 
@@ -130,7 +132,7 @@ This project contains four distinct types of tests, each with a different focus:
     *   **Purpose**: To validate that all components of the system work together correctly in a production-like environment. It tests the full user flow, including cryptographic operations, request submission, and state verification across the entire distributed system.
     *   **Key tests**:
         -   `TestPaymentAppFullFlow`: Deploys the app, registers user and auditor keys, deposits funds, withdraws funds, and generates a deanonymization report. Validates deposit and withdrawal event fields, verifies on-chain withdrawal recording, checks update payload signatures, and verifies the deanonymization report (framework envelope, base64-encoded report data, and expected user balance after all operations).
-    *   **Note**: Skipped when `CI_FLAG=true` due to long execution time.
+    *   **Note**: Skipped when `CI_FLAG` is nonempty.
 
 4.  **`fullstack_tests/`**:
     *   **Type**: End-to-End (E2E) Full-Stack Test
@@ -143,7 +145,7 @@ This project contains four distinct types of tests, each with a different focus:
         -   `TestDeanonymize_RealRoundTrip`, `TestDeanonymizeRequestFromUnauthorizedAuthorityReverts`: Deanonymization reports and auditor authorization.
         -   `TestDeployerRoleEnforcement`, `TestNonManagerStateUpdateReverts`, `TestTEEAttestationRejection`, `TestInvalidPrevStateRootRejection`: Access control and rejection of invalid state updates.
         -   `TestMultiAppIsolation`, `TestFeeRefundClaim`, `TestGetPendingPaymentsMatchesContract`, `TestFullStackRestart_KeysetRecovery`: App isolation, fee refunds, pending payments and keyset recovery after restart.
-    *   **Note**: Skipped when `CI_FLAG=true` due to long execution time.
+    *   **Note**: Skipped when `CI_FLAG` is nonempty.
 
 ## Resources
 
