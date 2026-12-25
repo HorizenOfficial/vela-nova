@@ -2,11 +2,14 @@ package cmd
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"testing"
 
 	"github.com/HorizenOfficial/vela-nova/wallet/app"
 	"github.com/HorizenOfficial/vela-nova/wallet/cmd/testutil"
+	"github.com/HorizenOfficial/vela/pkg/common"
 	"github.com/HorizenOfficial/vela/pkg/crypto"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
@@ -79,4 +82,23 @@ func TestSubmittedRequestTimeout(t *testing.T) {
 			require.Contains(t, stderr.String(), runErr.Error())
 		})
 	}
+}
+
+func TestInterruptedConfirmation(t *testing.T) {
+	id := common.RequestIdType{1}
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded, app.ErrPollingTimeout} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			err := confirmationError("Deposit", id, fmt.Errorf("waiting: %w", cause))
+			require.ErrorIs(t, err, cause)
+			require.ErrorContains(t, err, "submitted but not confirmed")
+			require.ErrorContains(t, err, fmt.Sprintf("Request ID: %s", id))
+			require.ErrorContains(t, err, "Check its status before retrying")
+			require.NotContains(t, err.Error(), "failed")
+		})
+	}
+
+	rejected := errors.New("rejected (code 2)")
+	err := confirmationError("Deposit", id, rejected)
+	require.ErrorIs(t, err, rejected)
+	require.EqualError(t, err, "Deposit failed: rejected (code 2)")
 }
