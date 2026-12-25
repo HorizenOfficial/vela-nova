@@ -18,9 +18,50 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestDecryptReportRequiresPath(t *testing.T) {
+	for name, args := range map[string][]string{
+		"missing":    {},
+		"empty":      {"--path", ""},
+		"whitespace": {"-p", " \t\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cmd := NewDecryptReportCommand(&app.Config{}, nil).Command()
+			cmd.SetArgs(args)
+			cmd.SilenceErrors = true
+			require.EqualError(t, cmd.Execute(), "--path is required")
+		})
+	}
+}
+
+func TestDecryptReportRejectsInvalidFileBeforeRPC(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		data string
+		want string
+	}{
+		{"empty file", "", "empty report file"},
+		{"whitespace", " \t\n", "empty report file"},
+		{"null", `null`, "missing or empty encryptedReport"},
+		{"empty object", `{}`, "missing or empty encryptedReport"},
+		{"empty payload", `{"encryptedReport":""}`, "missing or empty encryptedReport"},
+		{"null payload", `{"encryptedReport":null}`, "missing or empty encryptedReport"},
+		{"decrypted JSON", `{"applicationId":"1","reportData":{"accounts":{}}}`, "downloadreport --decrypt=false"},
+		{"decrypted bytes", `{"applicationId":"1","reportDataBase64":"AQ=="}`, "downloadreport --decrypt=false"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "report.json")
+			require.NoError(t, os.WriteFile(path, []byte(tt.data), 0600))
+			// A client initialization attempt would return a configuration error.
+			cmd := NewDecryptReportCommand(&app.Config{}, nil).Command()
+			require.NoError(t, cmd.Flags().Set("path", path))
+			require.ErrorContains(t, cmd.RunE(cmd, nil), tt.want)
+		})
+	}
+}
+
 func TestDecryptReportMissingKey(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "report.json")
-	require.NoError(t, os.WriteFile(path, []byte("{}"), 0600))
+	require.NoError(t, os.WriteFile(path, []byte(`{"encryptedReport":"AQ=="}`), 0600))
 	cmd := NewDecryptReportCommand(&app.Config{}, blockchain.NewMockClient()).Command()
 	require.NoError(t, cmd.Flags().Set("path", path))
 	require.ErrorContains(t, cmd.RunE(cmd, nil), "P521 key not configured")
