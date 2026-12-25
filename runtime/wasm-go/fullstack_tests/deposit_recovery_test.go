@@ -2,7 +2,9 @@ package main_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
+	"errors"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -10,6 +12,7 @@ import (
 	"testing"
 
 	velacommon "github.com/HorizenOfficial/vela-common-go/common"
+	"github.com/HorizenOfficial/vela-common-go/subgraph"
 	"github.com/HorizenOfficial/vela-nova/payment-app/testhelpers"
 	"github.com/HorizenOfficial/vela-nova/wallet/app"
 	"github.com/HorizenOfficial/vela-nova/wallet/cmd"
@@ -22,7 +25,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// Interrupt the submitting wallet only once it starts polling a real request.
+type cancelDepositWait struct {
+	cmdTestutil.StubSubgraphClient
+	cancel context.CancelFunc
+	ids    []velacommon.RequestIdType
+}
+
+func (s *cancelDepositWait) GetRequestCompletedByID(ctx context.Context, id velacommon.RequestIdType) (*subgraph.RequestCompleted, error) {
+	s.ids = append(s.ids, id)
+	s.cancel()
+	return nil, ctx.Err()
+}
+
 func TestDepositRecoveryAfterConfirmationTimeout(t *testing.T) {
+	testDepositRecovery(t, false)
+}
+
+func TestDepositRecoveryAfterConfirmationCancellation(t *testing.T) {
+	testDepositRecovery(t, true)
+}
+
+func testDepositRecovery(t *testing.T, cancelWait bool) {
+	t.Helper()
 	if os.Getenv("CI_FLAG") != "" {
 		t.Skip("Skipping fullstack test in CI environment")
 	}
@@ -55,19 +80,40 @@ func TestDepositRecoveryAfterConfirmationTimeout(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, suite.GetAppCustody(appID, velacommon.ETH_TOKEN).Sign())
 
-	// Only the submitting wallet sees a stale index. The real manager,
-	// executor, processor and indexer keep processing the deposit.
+	// The manager, executor, processor and indexer keep processing
+	// the deposit even after the submitting wallet stops waiting.
 	cfg, err := app.LoadConfigFromFile(wallet.ConfPath())
 	require.NoError(t, err)
 	cfg.BlockchainPollingInterval = 1
-	cfg.BlockchainPollingTimeout = 2
 	deposit := cmd.NewDepositCommand(cfg, wallet.NewBlockchainClient())
-	deposit.SubgraphClient = cmdTestutil.SubgraphClientEmpty()
+	waitCtx := ctx
+	var interrupted *cancelDepositWait
+	cause := errors.New("caller stopped waiting for the deposit")
+	if cancelWait {
+		child, cancel := context.WithCancelCause(ctx)
+		defer cancel(nil)
+		waitCtx = child
+		interrupted = &cancelDepositWait{cancel: func() { cancel(cause) }}
+		deposit.SubgraphClient = interrupted
+	} else {
+		cfg.BlockchainPollingTimeout = 2
+		deposit.SubgraphClient = cmdTestutil.SubgraphClientEmpty()
+	}
 	command := deposit.Command()
 	command.SetArgs([]string{"--amount", "1 ETH", "--max-value-fee", fee})
 	var stderr bytes.Buffer
 	command.SetErr(&stderr)
-	require.ErrorIs(t, command.ExecuteContext(ctx), app.ErrPollingTimeout)
+	err = command.ExecuteContext(waitCtx)
+	if cancelWait {
+		require.ErrorIs(t, err, context.Canceled)
+		require.ErrorIs(t, err, cause)
+		require.NotErrorIs(t, err, app.ErrPollingTimeout)
+		require.NoError(t, ctx.Err())
+	} else {
+		require.ErrorIs(t, err, app.ErrPollingTimeout)
+	}
+	require.Contains(t, stderr.String(), "request submitted but not confirmed")
+	require.Contains(t, stderr.String(), "Check its status before retrying")
 
 	// Recover using only the ID printed to the user. Rechecking the same
 	// request must be safe even after confirmation.
@@ -77,6 +123,9 @@ func TestDepositRecoveryAfterConfirmationTimeout(t *testing.T) {
 	require.NoError(t, err)
 	id := velacommon.RequestIdType(raw)
 	require.NotZero(t, id)
+	if cancelWait {
+		require.Equal(t, []velacommon.RequestIdType{id}, interrupted.ids)
+	}
 	fresh, err := app.LoadConfigFromFile(wallet.ConfPath())
 	require.NoError(t, err)
 	reader := app.NewChainCommand(fresh, nil)
