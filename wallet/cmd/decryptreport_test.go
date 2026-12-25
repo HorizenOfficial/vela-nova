@@ -18,6 +18,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestDecryptReportRequiresPath(t *testing.T) {
+	for name, args := range map[string][]string{
+		"missing":    {},
+		"empty":      {"--path", ""},
+		"whitespace": {"-p", " \t\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cmd := NewDecryptReportCommand(&app.Config{}, nil).Command()
+			cmd.SetArgs(args)
+			cmd.SilenceErrors = true
+			require.EqualError(t, cmd.Execute(), "--path is required")
+		})
+	}
+}
+
 func TestDecryptReportRejectsInvalidFileBeforeRPC(t *testing.T) {
 	for _, tt := range []struct {
 		name string

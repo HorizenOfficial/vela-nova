@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/HorizenOfficial/vela-nova/wallet/app"
 	"github.com/HorizenOfficial/vela/pkg/blockchain"
@@ -35,6 +36,9 @@ func (c *DecryptReportCommand) Command() *cobra.Command {
 }
 
 func (c *DecryptReportCommand) Exec(ctx context.Context) error {
+	if strings.TrimSpace(c.filePath) == "" {
+		return fmt.Errorf("--path is required")
+	}
 	data, err := os.ReadFile(c.filePath)
 	if err != nil {
 		return fmt.Errorf("error reading file %s: %w", c.filePath, err)
